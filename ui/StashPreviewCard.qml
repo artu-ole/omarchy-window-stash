@@ -86,6 +86,7 @@ Item {
   readonly property bool nativeHovered:interactionRequested && stash.pointerKnown && Geometry.contains(nativeImageRect(),stash.pointerPosition.x,stash.pointerPosition.y)
   readonly property bool hovered:hover.hovered || pointer.containsMouse || nativeHovered
   readonly property bool live:interactionBusy || resizeResumePending || (sourceResizeActive && config.floatingPreviewResizeRate!=="release")
+    || (displayRecord && Array.isArray(stash.previewDropFeedbackIds) && stash.previewDropFeedbackIds.indexOf(displayRecord.id)>=0)
     || (config.floatingPreviewUpdate || "hover")==="live" || ((config.floatingPreviewUpdate || "hover")==="hover" && hovered)
   readonly property bool canMove:interactive && movable && config.floatingPreviewLock!=="locked" && !retiring && !interactionBusy && !resizeResumePending
   readonly property bool resizeAvailable:interactive && resizable && config.floatingPreviewSizing!=="preset" && config.floatingPreviewLock!=="locked" && !retiring
@@ -307,6 +308,29 @@ Item {
       && (!unfolding || presence>=.999)
       && (allowGroup || group.windows.length===1) && interactive && visible && captureAllowed && !retiring
       && !held && !moving && !resizing && !resizeResumePending && visibleForInteraction(interactionGeometryRevision) && thumbnail.hasContent && thumbnail.eligible
+  }
+  function dropSceneEntry() {
+    if(!visible || !captureAllowed || presence<=0) return null
+    var bounds=globalRectOf(card),image=nativeImageRect(),monitor=typeof stash.screenMonitor==="function" ? stash.screenMonitor(screenName) : null
+    if(interactionClipRect && monitor) bounds=Interaction.intersection(bounds,{x:monitor.x+interactionClipRect.x,y:monitor.y+interactionClipRect.y,
+      width:interactionClipRect.width,height:interactionClipRect.height})
+    if(!Interaction.validRect(bounds)) return null
+    var ready=interactionEnabled && lifecycleAvailable && geometryReady && !!displayRecord && group.windows.length===1
+      && displayRecord.phase==="stashed" && displayRecord.previewFolded!==true
+      && !(stash.pendingCloseIds && stash.pendingCloseIds[displayRecord.id])
+      && !(stash.pendingPreviewFoldIds && stash.pendingPreviewFoldIds[displayRecord.id])
+      && (!unfolding || presence>=.999) && presence>=.999 && interactive && !retiring && !held && !moving && !resizing
+      && !resizeResumePending && visibleForInteraction(interactionGeometryRevision) && thumbnail.hasContent && thumbnail.eligible
+      && Interaction.validRect(image)
+    var value={monitor:screenName,viewKey:key,bounds:bounds,rect:Interaction.validRect(image) ? image : bounds,
+      excludeRects:nativeExcludeRects(),eligible:!!ready}
+    if(ready) value.id=displayRecord.id
+    return value
+  }
+  function dropControlsBlocker() {
+    if(!visible || !captureAllowed || !controlsOutside || !interactionBar.visible) return null
+    var bounds=globalRectOf(interactionBar)
+    return Interaction.validRect(bounds) ? {monitor:screenName,viewKey:key+":controls",bounds:bounds,rect:bounds,excludeRects:[],eligible:false} : null
   }
   function shortcutHit(x,y) {
     if(!Geometry.contains(nativeImageRect(),x,y)) return false

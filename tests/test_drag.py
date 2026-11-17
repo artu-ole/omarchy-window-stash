@@ -71,6 +71,7 @@ class DropValidationTests(unittest.TestCase):
         for change in ('identity','tag','public','folded','phase','mapped'):
             with self.subTest(change=change):
                 self.setUp()
+                self.sync()
                 if change=='identity':self.stash.clients[0]['stableId']='12'
                 elif change=='tag':self.stash.clients[0]['tags']=[]
                 elif change=='public':self.stash.clients[0]['workspace']['name']='3'
@@ -82,6 +83,7 @@ class DropValidationTests(unittest.TestCase):
                 self.assertNotIn('window',self.bridge.targets[0])
                 self.assertEqual(self.bridge.targets[0]['bounds'],target()['bounds'])
     def test_workspace_scope_does_not_acquire_another_workspaces_source(self):
+        self.sync()
         self.stash.preferences['scope']='workspace'
         self.stash.monitors[0]['activeWorkspace']['id']=4
         self.assertEqual(self.sync()['count'],0)
@@ -101,8 +103,20 @@ class DropValidationTests(unittest.TestCase):
         self.assertEqual(self.bridge.released,[self.keeper.owner])
     def test_unready_cover_without_identity_is_a_valid_occluder(self):
         value=target();value.pop('id');value['eligible']=False
+        self.sync()
         self.assertEqual(self.sync(value)['count'],0)
         self.assertFalse(self.bridge.targets[0]['eligible'])
+    def test_initially_disabled_stale_or_blocked_scenes_never_load_native_code(self):
+        for kind in ('mode','interaction','display','stale','blocker'):
+            with self.subTest(kind=kind):
+                self.setUp();value=target()
+                if kind=='mode':self.stash.preferences['presentation']='dock'
+                elif kind=='interaction':self.stash.preferences['floatingPreviewInteraction']='off'
+                elif kind=='display':self.stash.monitors[0]['dpmsStatus']=False
+                elif kind=='stale':self.stash.clients.clear()
+                else:value['eligible']=False;value.pop('id')
+                self.assertEqual(self.sync(value)['state'],'idle')
+                self.assertEqual(self.bridge.ensures,0)
     def test_empty_scene_releases_without_building(self):
         self.assertEqual(self.keeper.sync({'targets':[]})['state'],'idle')
         self.assertEqual(self.bridge.ensures,0)
@@ -125,8 +139,7 @@ class DragLuaTests(unittest.TestCase):
         version=(Path(__file__).resolve().parents[1]/'native/version.txt').read_text().strip()
         class Native:
             def call(self, method, code):
-                self_test=self
-                prelude=('local api={status=function() return {protocol=1,version='+json.dumps(version)+'} end,update=function() end,'
+                prelude=('local api={status=function() return {protocol=1,version='+json.dumps(version)+',capabilities={dragDrop=true}} end,update=function() end,'
                          +'drag_release=function() end,drag_targets=function(v) '
                          +'assert(v.owner=="'+'b'*32+'");assert(#v.targets==1);local t=v.targets[1];'
                          +'assert(t.eligible and t.window.id=="'+ID+'" and t.window.stable_id=="11");'

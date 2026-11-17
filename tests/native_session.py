@@ -118,9 +118,9 @@ class NativeSession:
                 if any(image.get('captureActive') for image in images):
                     return False
             native=bridge.native()
-            return not native.get('available') or (not native.get('inputActive') and not any(
+            return not native.get('available') or (not native.get('inputActive') and not native.get('dragActive') and not any(
                 native.get(key,0) for key in ('owners','windows','heldKeys','heldButtons',
-                                              'pendingKeys','pendingButtons','pendingFullscreen')))
+                                              'pendingKeys','pendingButtons','pendingFullscreen','dragOwners','dragTargets')))
         wait(released,'Native fixture cleanup is waiting for input and capture owners; fixtures were left alive')
     def __exit__(self,kind,value,trace):
         try:

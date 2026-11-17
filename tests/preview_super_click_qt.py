@@ -56,6 +56,7 @@ ShellRoot {
     property bool lifecycleReady:true
     property bool previewCornerResizeReady:true
     property bool previewRightResizeReady:true
+    property var previewDropFeedbackIds:[]
     property string previewInteractionError:""
     property bool pointerKnown:false
     property point pointerPosition:Qt.point(0,0)
@@ -256,6 +257,45 @@ ShellRoot {
           check(previews.handleResizeShortcut(serial,"cancel",x,y) && !cover.resizing && !previews.resizeShortcut,"Right cancellation retained an owned drag")
           check(!previews.handleResizeShortcut(serial,"release",x,y),"Cancelled right resize replayed its release")
           check(fake.begun===4 && !fake.restored,"Right resize activated or restored the application")
+          previews.drafts={};cover.shapeAnchor=null;cover.aspectOverride=0;cover.width=280
+          setting("floatingPreviewInteraction","on")
+        } else if(root.phase===12) {
+          var cover=one(),scene=previews.dropScene(),entry=scene.find(function(item) {return item.viewKey===cover.key})
+          check(entry && entry.eligible && entry.id==="first" && entry.bounds.width===cover.width,"Ready exact preview was not a native drop destination: "+JSON.stringify({scene:scene,details:cover.details(),interactive:cover.interactive,presence:cover.presence,record:cover.record}))
+          check(entry.rect.x<0 && entry.monitor==="test" && entry.excludeRects.length<=16,"Drop geometry lost global coordinates or bounded control exclusions")
+          setting("floatingPreviewLock","locked")
+          check(previews.dropScene().some(function(item) {return item.id==="first" && item.eligible}),"Placement locking disabled application file drops")
+          fake.previewDropFeedbackIds=["first"]
+          check(cover.live && image(cover).mode==="live","Passive drag feedback did not refresh a Snapshot preview")
+          fake.previewDropFeedbackIds=[]
+          check(!cover.live && image(cover).mode==="still","Drag feedback changed the saved snapshot policy")
+          image(cover).available=false
+          entry=previews.dropScene().find(function(item) {return item.viewKey===cover.key})
+          check(entry && !entry.eligible && !entry.id,"Unready preview did not remain an identity-free occlusion blocker")
+          image(cover).available=true
+          fake.pendingCloseIds={first:true}
+          check(!previews.dropScene().find(function(item) {return item.viewKey===cover.key}).eligible,"Closing source stayed eligible for DND")
+          fake.pendingCloseIds={}
+          check(cover.beginNativeInteraction(),"Active target fixture could not enter interaction")
+          check(previews.dropScene().some(function(item) {return item.id==="first" && item.eligible}),"An active exact preview disappeared from drop routing")
+          endInput()
+          setting("floatingPreviewInteraction","off")
+          check(!previews.dropScene().length,"Disabled interactive previews retained drop targets")
+          setting("floatingPreviewInteraction","on")
+          previews.captureAllowed=false
+          check(!previews.dropScene().length,"Hidden/DPMS preview retained drop targets")
+          previews.captureAllowed=true
+          previews.groups=[{key:"app:test",windows:[root.first,root.second]}]
+        } else if(root.phase===13) {
+          var cover=one(),scene=previews.dropScene()
+          check(scene.some(function(item) {return item.viewKey===cover.key && !item.eligible && !item.id}),"Group cover guessed a DND destination")
+          previews.expandedKey="app:test"
+        } else if(root.phase===14) {
+          var scene=previews.dropScene(),eligible=scene.filter(function(item) {return item.eligible})
+          check(eligible.length===2 && eligible.some(function(item) {return item.id==="first"}) && eligible.some(function(item) {return item.id==="second"}),"Expanded app group did not publish exact-window drop targets")
+          check(eligible.every(function(item) {return item.order>scene.find(function(item) {return item.viewKey==="preview:app:test"}).order}),"Expanded tiles were not in front of their group cover")
+          var tile=previews.tileList()[0];tile.interactionClipRect={x:0,y:0,width:1,height:1}
+          check(!previews.dropScene().some(function(item) {return item.id===tile.record.id && item.eligible}),"Clipped group tile advertised invisible drop content")
           console.log("PREVIEW_SUPER_CLICK_QT_PASS");Qt.quit()
         }
         root.phase++

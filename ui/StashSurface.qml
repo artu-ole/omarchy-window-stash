@@ -80,6 +80,7 @@ PanelWindow {
   readonly property bool bubbleMode: config.presentation === "bubbles"
   readonly property bool floatingMode: (config.presentation || "floating") === "floating"
   readonly property bool previewMode: config.presentation === "previews"
+  readonly property var previewDropTargets:previewMode && !dialogOpen && !contextMenuOpen ? floatingPreviews.dropScene() : []
   readonly property bool floatingDockOpen:floatingDock.open
   readonly property bool floatingPreviewsExpanded:floatingPreviews.expanded
   readonly property bool previewOpen:windowPreview.opened

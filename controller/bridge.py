@@ -40,6 +40,7 @@ end
 local i=type(s.interaction)=='table' and s.interaction or {}
 local fields={available=true,protocol=s.protocol,version=s.version,hyprlandHash=s.hyprlandHash,
  fingerprint=s.fingerprint,modulePath=s.modulePath,owners=s.owners,windows=s.windows,
+ dragActive=s.dragActive==true,dragOwners=s.dragOwners or 0,dragTargets=s.dragTargets or 0,
  reloadProtocol=s.reloadProtocol,reloadPending=s.reloadPending,reloadReady=s.reloadReady,pendingButtons=s.pendingButtons,pendingKeys=s.pendingKeys,
  pendingFullscreen=s.pendingFullscreen,
  hasPrepare=type(api.prepare_reload)=='function',hasCancel=type(api.cancel_reload)=='function',
@@ -65,10 +66,10 @@ def decode_status(raw):
     required = ('owners', 'windows', 'hasPrepare', 'hasCancel', 'hasInteraction', 'inputActive')
     if any(name not in value for name in required):
         raise RuntimeError('Native preview support returned incomplete reload state')
-    for name in ('owners', 'windows', 'pendingButtons', 'pendingKeys', 'pendingFullscreen', 'heldButtons', 'heldKeys'):
+    for name in ('owners', 'windows', 'pendingButtons', 'pendingKeys', 'pendingFullscreen', 'heldButtons', 'heldKeys', 'dragOwners', 'dragTargets'):
         if name in value and (type(value[name]) is not int or not 0 <= value[name] <= 100000):
             raise RuntimeError('Native preview support returned invalid lease counters')
-    for name in ('hasPrepare', 'hasCancel', 'hasInteraction', 'inputActive', 'reloadPending', 'reloadReady'):
+    for name in ('hasPrepare', 'hasCancel', 'hasInteraction', 'inputActive', 'reloadPending', 'reloadReady', 'dragActive'):
         if name in value and type(value[name]) is not bool:
             raise RuntimeError('Native preview support returned invalid reload state')
     if value.get('hasPrepare'):

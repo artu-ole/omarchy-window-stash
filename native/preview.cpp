@@ -25,6 +25,7 @@
 #include <hyprland/src/protocols/XDGShell.hpp>
 #include <hyprland/src/protocols/PointerConstraints.hpp>
 #include <hyprland/src/protocols/core/Compositor.hpp>
+#include <hyprland/src/protocols/core/DataDevice.hpp>
 #include <hyprland/src/render/Renderer.hpp>
 #include <hyprland/src/state/MonitorState.hpp>
 #include <xkbcommon/xkbcommon-keysyms.h>
@@ -87,6 +88,30 @@ struct SourceGeometry {
 struct Lease {
     Clock::time_point expires;
     std::vector<Identity> windows;
+};
+struct DragTarget {
+    std::optional<Identity> identity;
+    PHLMONITORREF monitor;
+    CBox bounds;
+    CBox rect;
+    std::vector<CBox> excluded;
+    uint32_t order = 0;
+    bool eligible = false;
+};
+struct DragTargetLease {
+    Clock::time_point expires;
+    std::vector<DragTarget> targets;
+};
+struct DragDestination {
+    Identity identity;
+    CBox rect;
+    std::string owner;
+    WP<CWLSurfaceResource> surface;
+};
+struct DragFeedback {
+    Identity identity;
+    Clock::time_point expires;
+    std::string owner;
 };
 struct DesktopFullscreenRequest {
     std::optional<Fullscreen::eFullscreenMode> internal;
@@ -194,6 +219,23 @@ CFunctionHook* constraintActivateHook = nullptr;
 CFunctionHook* fullscreenModeHook = nullptr;
 CFunctionHook* fullscreenActionHook = nullptr;
 CFunctionHook* moveWorkspaceHook = nullptr;
+CFunctionHook* dragFocusHook = nullptr;
+CFunctionHook* dragEnterHook = nullptr;
+CFunctionHook* dragMotionHook = nullptr;
+CFunctionHook* dragStartHook = nullptr;
+CFunctionHook* dragFinishHook = nullptr;
+bool dragDropSupported = false;
+std::string dragDropError;
+std::unordered_map<std::string, DragTargetLease> dragTargetOwners;
+std::optional<DragDestination> dragDestination;
+std::optional<Identity> dragSource;
+std::optional<DragFeedback> dragFeedback;
+bool dragObserved = false;
+bool cancellingDrag = false;
+bool startingDrag = false;
+bool dragPreviewUsed = false;
+uint32_t dragTargetRevision = 0;
+uint32_t dragDropRevision = 0;
 void* clientFullscreenFunction = nullptr;
 bool constrainedFullscreenSupported = false;
 std::string fullscreenError;
@@ -264,6 +306,13 @@ bool contentHit(const Vector2D& global);
 bool clearConstrainedFullscreen(std::string id);
 void clearAllConstrainedFullscreen();
 void synchronizeConstrainedFullscreen();
+void synchronizeDrag();
+void cancelPreviewDrag();
+void cancelSourceDrag(const std::string& id);
+bool consumeDragActivation(const PHLWINDOW& candidate, bool explicitFocus);
+void synchronize();
+SourceGeometry sourceGeometryDetails(const Identity& identity);
+bool superClickSurfaceValid(const SP<CWLSurfaceResource>& surface);
 
 bool currentOwner(const std::string& owner) {
     return interaction && interaction->owner == owner && !endingInteraction;
@@ -982,6 +1031,7 @@ void endInteraction(const std::string& reason, bool refocus) {
         return;
     endingInteraction = true;
     changingKeyboardFocus = true;
+    cancelSourceDrag(interaction->identity.id);
     dismissPopups(interaction->identity);
     if (const auto window = interaction->identity.window.lock(); window && g_layoutManager->dragController()->target() == window->layoutTarget())
         g_layoutManager->endDragTarget();
@@ -1189,6 +1239,8 @@ bool guardPassiveFullscreenActivation(const PHLWINDOW& candidate, bool explicitF
 }
 
 bool guardActivation(const PHLWINDOW& candidate, bool explicitFocus = false, const std::string& origin = "") {
+    if (consumeDragActivation(candidate, explicitFocus))
+        return true;
     if (privateWindow(candidate)) {
         if (interaction) {
             const auto source = interaction->identity.window.lock();
@@ -1225,6 +1277,8 @@ Config::Actions::ActionResult dispatchFocus(PHLWINDOW candidate) {
 void activateWindow(CWindow* window, bool force) {
     if (window) {
         const auto candidate = window->m_self.lock();
+        if (!force && consumeDragActivation(candidate, false))
+            return;
         if (!force && interaction && !endingInteraction && sameWindow(interaction->identity, window, true)) {
             ++interaction->clientActivationEvents;
             interaction->activationOrigin = "client-activate";
@@ -1262,6 +1316,8 @@ void activateWindow(CWindow* window, bool force) {
 
 void rawWindowFocus(Desktop::CFocusState* state, PHLWINDOW candidate, Desktop::eFocusReason reason, SP<CWLSurfaceResource> surface) {
     using Original = void (*)(Desktop::CFocusState*, PHLWINDOW, Desktop::eFocusReason, SP<CWLSurfaceResource>);
+    if (reason == Desktop::FOCUS_REASON_FFM && consumeDragActivation(candidate, false))
+        return;
     if (interaction && !endingInteraction && candidate && candidate->m_isMapped && candidate->m_workspace
         && !candidate->m_workspace->m_isSpecialWorkspace && reason == Desktop::FOCUS_REASON_NEW_WINDOW
         && !interaction->initialWindows.contains(candidate->m_stableID) && !stashTagged(candidate)) {
@@ -1498,6 +1554,281 @@ bool focusPoint(const Vector2D& global, uint32_t time) {
     return true;
 }
 
+bool protocolDragActive() {
+    return PROTO::data && PROTO::data->dndActive();
+}
+
+bool validDragIdentity(const Identity& identity) {
+    const auto window = identity.window.lock();
+    return window && sameWindow(identity, window.get(), true)
+        && !window->m_ruleApplicator->noScreenShare().valueOrDefault()
+        && !sourceHasConstraint(identity);
+}
+
+void emitDragTarget(const std::string& phase, const std::string& id = "") {
+    if (++dragTargetRevision == 0)
+        ++dragTargetRevision;
+    if (g_pEventManager)
+        g_pEventManager->postEvent({"window-stash-drag-target", std::to_string(dragTargetRevision) + "," + phase + "," + id});
+}
+
+void setDragDestination(std::optional<DragDestination> destination) {
+    const auto previous = dragDestination ? dragDestination->identity.id : "";
+    const auto next = destination ? destination->identity.id : "";
+    dragDestination = std::move(destination);
+    if (dragDestination)
+        dragPreviewUsed = true;
+    if (previous != next)
+        emitDragTarget(next.empty() ? "leave" : "enter", next);
+}
+
+void cancelPreviewDrag() {
+    const bool owned = dragSource || dragDestination || dragFeedback || dragPreviewUsed;
+    dragSource.reset();
+    dragDestination.reset();
+    dragFeedback.reset();
+    dragObserved = false;
+    dragPreviewUsed = false;
+    if (owned && protocolDragActive() && !cancellingDrag) {
+        cancellingDrag = true;
+        PROTO::data->abortDndIfPresent();
+        cancellingDrag = false;
+    }
+    if (owned)
+        emitDragTarget("end");
+}
+
+void cancelSourceDrag(const std::string& id) {
+    if (dragSource && dragSource->id == id)
+        cancelPreviewDrag();
+}
+
+bool dragTargetAvailable(const DragTarget& target) {
+    const auto monitor = target.monitor.lock();
+    return target.eligible && target.identity && validDragIdentity(*target.identity)
+        && monitor && State::monitorState()->contains(monitor) && monitor->m_dpmsStatus
+        && sourceGeometryDetails(*target.identity).ready;
+}
+
+bool dragTargetPhysicallyVisible(const DragTarget& target, const Vector2D& global) {
+    const auto monitor = target.monitor.lock();
+    if (!monitor)
+        return false;
+    Vector2D local;
+    PHLLS layer;
+    const auto hit = Desktop::viewState()->hitTest();
+    if (hit.layerPopupSurfaceAt(global, monitor, &local, &layer))
+        return false;
+    for (int level : {3, 2}) {
+        const auto surface = hit.layerSurfaceAt(global, &monitor->m_layerSurfaceLayers[level], &local, &layer);
+        if (surface)
+            return superClickSurfaceValid(surface);
+    }
+    return false;
+}
+
+bool dragDestinationRegistered(const DragDestination& destination) {
+    const auto found = dragTargetOwners.find(destination.owner);
+    if (found == dragTargetOwners.end() || found->second.expires <= Clock::now())
+        return false;
+    return std::any_of(found->second.targets.begin(), found->second.targets.end(), [&](const auto& target) {
+        return target.identity && target.identity->id == destination.identity.id && dragTargetAvailable(target)
+            && std::abs(target.rect.x - destination.rect.x) < .01 && std::abs(target.rect.y - destination.rect.y) < .01
+            && std::abs(target.rect.w - destination.rect.w) < .01 && std::abs(target.rect.h - destination.rect.h) < .01;
+    });
+}
+
+struct DragHit {
+    std::optional<DragDestination> destination;
+    Vector2D local;
+};
+
+DragHit dragHitAt(const Vector2D& global) {
+    if (!dragDropSupported || reloadPending || cancellingDrag || g_pSessionLockManager->isSessionLocked()
+        || !g_pInputManager->m_exclusiveLSes.empty())
+        return {};
+    const DragTarget* front = nullptr;
+    std::string frontOwner;
+    const auto now = Clock::now();
+    for (const auto& [owner, lease] : dragTargetOwners) {
+        if (lease.expires <= now)
+            continue;
+        for (const auto& target : lease.targets) {
+            if (!target.bounds.containsPoint(global) && std::none_of(target.excluded.begin(), target.excluded.end(),
+                [&](const auto& rect) { return rect.containsPoint(global); }))
+                continue;
+            if (!front || target.order > front->order || (target.order == front->order && owner > frontOwner)) {
+                front = &target;
+                frontOwner = owner;
+            }
+        }
+    }
+    // Select foreground before eligibility. A title, cover, busy card or
+    // stale frame must never allow a drop into a window behind it.
+    if (!front || !dragTargetAvailable(*front) || !dragTargetPhysicallyVisible(*front, global) || !front->rect.containsPoint(global)
+        || std::any_of(front->excluded.begin(), front->excluded.end(), [&](const auto& rect) { return rect.containsPoint(global); }))
+        return {};
+    const auto identity = *front->identity;
+    const auto window = identity.window.lock();
+    const auto root = window->wlSurface() ? window->wlSurface()->resource() : nullptr;
+    if (!root || !root->m_mapped)
+        return {};
+    const auto size = window->size(Desktop::View::IGeometric::GEOMETRIC_CURRENT);
+    if (size.x <= 0 || size.y <= 0)
+        return {};
+    Vector2D point{(global.x - front->rect.x) * size.x / front->rect.w,
+                   (global.y - front->rect.y) * size.y / front->rect.h};
+    if (window->m_xdgSurface)
+        point += window->m_xdgSurface->m_current.geometry.pos();
+    else if (window->m_isX11)
+        point *= window->m_X11SurfaceScaledBy;
+    const auto found = root->at(point, true);
+    if (!found.first)
+        return {};
+    return {DragDestination{identity, front->rect, frontOwner, found.first}, found.second};
+}
+
+bool consumeDragActivation(const PHLWINDOW& candidate, bool explicitFocus) {
+    if (explicitFocus || !candidate || reloadPending || g_pSessionLockManager->isSessionLocked())
+        return false;
+    if (protocolDragActive()) {
+        if (dragSource && validDragIdentity(*dragSource) && sameWindow(*dragSource, candidate.get(), true))
+            return true;
+        if (dragDestination && validDragIdentity(dragDestination->identity) && sameWindow(dragDestination->identity, candidate.get(), true))
+            return true;
+    }
+    return dragFeedback && dragFeedback->expires > Clock::now()
+        && validDragIdentity(dragFeedback->identity) && sameWindow(dragFeedback->identity, candidate.get(), true);
+}
+
+void synchronizeDrag() {
+    const auto now = Clock::now();
+    std::erase_if(dragTargetOwners, [&](const auto& item) { return item.second.expires <= now; });
+    if (dragFeedback && (dragFeedback->expires <= now || !validDragIdentity(dragFeedback->identity)
+        || !dragTargetOwners.contains(dragFeedback->owner))) {
+        dragFeedback.reset();
+        if (!dragDestination)
+            emitDragTarget("leave");
+    }
+    const bool dragging = protocolDragActive();
+    if (dragObserved && !dragging) {
+        dragSource.reset();
+        dragDestination.reset();
+        dragPreviewUsed = false;
+        emitDragTarget("end", dragFeedback ? dragFeedback->identity.id : "");
+    }
+    dragObserved = dragging;
+    if ((dragSource && !validDragIdentity(*dragSource))
+        || (dragDestination && !dragDestinationRegistered(*dragDestination)))
+        cancelPreviewDrag();
+}
+
+void dragPointerFocus(CSeatManager* seat, SP<CWLSurfaceResource> surface, const Vector2D& local) {
+    using Original = void (*)(CSeatManager*, SP<CWLSurfaceResource>, const Vector2D&);
+    if (protocolDragActive() && !startingDrag && !cancellingDrag) {
+        if (!surface) {
+            setDragDestination(std::nullopt);
+            dragFeedback.reset();
+            // During DND normal pointer focus is already null, so the seat's
+            // early-return would otherwise retain the last hidden destination.
+            if (dragPreviewUsed && seat->m_state.dndPointerFocus) {
+                seat->m_state.dndPointerFocus.reset();
+                seat->m_events.dndPointerFocusChange.emit();
+            }
+            reinterpret_cast<Original>(dragFocusHook->m_original)(seat, surface, local);
+            return;
+        }
+        if (superClickSurfaceValid(surface)) {
+            const auto hit = dragHitAt(g_pInputManager->getMouseCoordsInternal());
+            if (hit.destination) {
+                setDragDestination(hit.destination);
+                reinterpret_cast<Original>(dragFocusHook->m_original)(seat, hit.destination->surface.lock(), hit.local);
+                return;
+            }
+        }
+        setDragDestination(std::nullopt);
+    }
+    reinterpret_cast<Original>(dragFocusHook->m_original)(seat, surface, local);
+}
+
+void dragEnter(CWLDataDeviceResource* device, uint32_t serial, SP<CWLSurfaceResource> surface, const Vector2D& local, SP<IDataOffer> offer) {
+    using Original = void (*)(CWLDataDeviceResource*, uint32_t, SP<CWLSurfaceResource>, const Vector2D&, SP<IDataOffer>);
+    if (protocolDragActive() && dragDestination && dragDestination->surface.lock() == surface) {
+        const auto hit = dragHitAt(g_pInputManager->getMouseCoordsInternal());
+        if (!hit.destination || hit.destination->identity.id != dragDestination->identity.id || hit.destination->surface.lock() != surface) {
+            cancelPreviewDrag();
+            return;
+        }
+        reinterpret_cast<Original>(dragEnterHook->m_original)(device, serial, surface, hit.local, offer);
+        return;
+    }
+    reinterpret_cast<Original>(dragEnterHook->m_original)(device, serial, surface, local, offer);
+}
+
+void dragMotion(CWLDataDeviceResource* device, uint32_t time, const Vector2D& local) {
+    using Original = void (*)(CWLDataDeviceResource*, uint32_t, const Vector2D&);
+    if (protocolDragActive() && dragDestination) {
+        const auto surface = g_pSeatManager->m_state.dndPointerFocus.lock();
+        if (surface && dragDestination->surface.lock() == surface && device->client() == surface->client()) {
+            const auto hit = dragHitAt(g_pInputManager->getMouseCoordsInternal());
+            if (!hit.destination || hit.destination->identity.id != dragDestination->identity.id)
+                return; // Ordinary hit-testing will select the next real destination.
+            reinterpret_cast<Original>(dragMotionHook->m_original)(device, time, hit.local);
+            return;
+        }
+    }
+    reinterpret_cast<Original>(dragMotionHook->m_original)(device, time, local);
+}
+
+void dragFinish(CWLDataDeviceProtocol* protocol) {
+    using Original = void (*)(CWLDataDeviceProtocol*);
+    if (protocolDragActive() && dragDestination) {
+        const auto surface = g_pSeatManager->m_state.dndPointerFocus.lock();
+        const auto hit = dragHitAt(g_pInputManager->getMouseCoordsInternal());
+        if (!surface || !hit.destination || hit.destination->identity.id != dragDestination->identity.id
+            || hit.destination->surface.lock() != surface) {
+            cancelPreviewDrag();
+            return;
+        }
+        // Refresh after a genuine drop attempt, including a client rejection.
+        // Optimized compositor builds can inline the data-device sendDrop
+        // method, so the verified protocol boundary owns this feedback.
+        dragFeedback = DragFeedback{dragDestination->identity, Clock::now() + std::chrono::milliseconds(1500), dragDestination->owner};
+        if (++dragDropRevision == 0)
+            ++dragDropRevision;
+        emitDragTarget("drop", dragDestination->identity.id);
+    } else if (protocolDragActive() && dragPreviewUsed && !g_pSeatManager->m_state.dndPointerFocus) {
+        cancelPreviewDrag();
+        return;
+    }
+    // Validate before entering dropDrag. Its caller dereferences focusedDevice
+    // after sendDrop; aborting from that lower hook would invalidate the frame.
+    reinterpret_cast<Original>(dragFinishHook->m_original)(protocol);
+}
+
+void dragStart(CWLDataDeviceProtocol* protocol, WP<CWLDataSourceResource> source, SP<CWLSurfaceResource> icon, SP<CWLSurfaceResource> origin) {
+    using Original = void (*)(CWLDataDeviceProtocol*, WP<CWLDataSourceResource>, SP<CWLSurfaceResource>, SP<CWLSurfaceResource>);
+    dragSource.reset();
+    dragDestination.reset();
+    dragFeedback.reset();
+    dragPreviewUsed = false;
+    if (interaction && !interaction->buttons.empty() && validDragIdentity(interaction->identity)
+        && surfaceOwnedBy(interaction->identity, origin))
+        dragSource = interaction->identity;
+    if (dragSource)
+        dragPreviewUsed = true;
+    if (dragSource) {
+        const auto hit = dragHitAt(g_pInputManager->getMouseCoordsInternal());
+        if (hit.destination && hit.destination->identity.id == dragSource->id)
+            setDragDestination(hit.destination);
+    }
+    startingDrag = true;
+    reinterpret_cast<Original>(dragStartHook->m_original)(protocol, source, icon, origin);
+    startingDrag = false;
+    dragObserved = protocolDragActive();
+    synchronize();
+}
+
 bool superClickBlocked(bool continuing = false) {
     return endingInteraction || reloadPending || g_pSessionLockManager->isSessionLocked()
         || !g_pInputManager->m_exclusiveLSes.empty() || g_pInputManager->isConstrained()
@@ -1650,6 +1981,8 @@ bool managementButton(const IPointer::SButtonEvent& event, Event::SCallbackInfo&
 }
 
 void mouseMove(const Vector2D& global, Event::SCallbackInfo& info) {
+    if (protocolDragActive() || cancellingDrag)
+        return; // The compositor owns real DND hit-testing and data-device motion.
     superClickMotion(global, true);
     if (!managementButtons.empty() || superClickGesture)
         return;
@@ -1667,6 +2000,14 @@ void mouseMove(const Vector2D& global, Event::SCallbackInfo& info) {
 }
 
 void mouseButton(const IPointer::SButtonEvent& event, Event::SCallbackInfo& info) {
+    if (protocolDragActive() || cancellingDrag) {
+        if (interaction && event.state == WL_POINTER_BUTTON_STATE_RELEASED) {
+            interaction->buttons.erase(event.button);
+            if (interaction->buttons.empty())
+                interaction->grab.reset();
+        }
+        return; // Never swallow the physical release used by the real data device.
+    }
     if (superClickButton(event, info))
         return;
     if (managementButton(event, info) || superClickGesture)
@@ -1807,6 +2148,7 @@ void naturalSuspension(const Identity& identity) {
 }
 
 void synchronize() {
+    synchronizeDrag();
     clearPendingDesktopFullscreen();
     synchronizeConstrainedFullscreen();
     auto previous = std::move(active);
@@ -1841,6 +2183,14 @@ void synchronize() {
         const auto window = interaction->identity.window.lock();
         active.emplace(window.get(), interaction->identity);
     }
+    if (dragDestination && validDragIdentity(dragDestination->identity)) {
+        const auto window = dragDestination->identity.window.lock();
+        active.emplace(window.get(), dragDestination->identity);
+    }
+    if (dragFeedback && validDragIdentity(dragFeedback->identity)) {
+        const auto window = dragFeedback->identity.window.lock();
+        active.emplace(window.get(), dragFeedback->identity);
+    }
     for (const auto& [window, identity] : previous)
         if (!active.contains(window))
             naturalSuspension(identity);
@@ -1851,7 +2201,8 @@ void synchronize() {
         const bool pendingDesktop = std::any_of(endedInteractions.begin(), endedInteractions.end(), pendingDesktopFullscreen);
         const auto desired = interaction ? std::chrono::milliseconds((1000 + interaction->fps - 1) / interaction->fps)
             : active.empty() && (!fullscreenWindows.empty() || !fullscreenTransitions.empty()) ? std::chrono::milliseconds(500) : FRAME_TIME;
-        if (owners.empty() && !interaction && fullscreenWindows.empty() && fullscreenTransitions.empty() && !pendingDesktop)
+        if (owners.empty() && !interaction && fullscreenWindows.empty() && fullscreenTransitions.empty() && !pendingDesktop
+            && dragTargetOwners.empty() && !dragSource && !dragDestination && !dragFeedback)
             frameTimer->updateTimeout(std::nullopt);
         else if (!frameTimer->armed() || frameTimer->passed() || desired != frameInterval)
             frameTimer->updateTimeout(desired);
@@ -2169,6 +2520,129 @@ int interactionStatus(lua_State* state) {
     }
 }
 
+void dragStatus(lua_State* state) {
+    booleanField(state, "dragActive", protocolDragActive());
+    const auto id = dragDestination ? dragDestination->identity.id : dragFeedback ? dragFeedback->identity.id : "";
+    field(state, "targetId", id);
+    field(state, "targetRevision", dragTargetRevision);
+    field(state, "dropRevision", dragDropRevision);
+    field(state, "dragOwners", dragTargetOwners.size());
+    size_t targets = 0;
+    for (const auto& [owner, lease] : dragTargetOwners)
+        targets += lease.targets.size();
+    field(state, "dragTargets", targets);
+}
+
+int dragTargets(lua_State* state) {
+    try {
+        if (!dragDropSupported)
+            throw std::invalid_argument("Native file drag-and-drop is unavailable: " + dragDropError);
+        if (reloadPending || g_pSessionLockManager->isSessionLocked())
+            throw std::invalid_argument("The preview drag-and-drop display is unavailable");
+        if (lua_type(state, 1) != LUA_TTABLE)
+            throw std::invalid_argument("Expected a drag target lease");
+        const auto owner = stringField(state, 1, "owner");
+        if (!hexadecimal(owner, 32))
+            throw std::invalid_argument("Invalid drag target owner");
+        synchronizeDrag();
+        if (!dragTargetOwners.contains(owner) && dragTargetOwners.size() >= MAX_OWNERS)
+            throw std::invalid_argument("Too many drag target owners");
+        lua_getfield(state, 1, "targets");
+        if (lua_type(state, -1) != LUA_TTABLE || lua_rawlen(state, -1) > 128)
+            throw std::invalid_argument("Invalid drag targets");
+        DragTargetLease lease{Clock::now() + LEASE_TIME, {}};
+        for (size_t i = 1; i <= lua_rawlen(state, -1); ++i) {
+            lua_rawgeti(state, -1, i);
+            const int item = lua_absindex(state, -1);
+            if (lua_type(state, item) != LUA_TTABLE)
+                throw std::invalid_argument("Expected a drag target table");
+            DragTarget target;
+            const auto name = stringField(state, item, "monitor");
+            PHLMONITOR monitor;
+            for (const auto& candidate : State::monitorState()->monitors())
+                if (candidate->m_name == name)
+                    monitor = candidate;
+            if (!monitor || !monitor->m_dpmsStatus)
+                throw std::invalid_argument("The drag target monitor is unavailable");
+            target.monitor = monitor;
+            const CBox output{monitor->m_position, monitor->m_size};
+            auto rectangle = [&](const char* field) {
+                lua_getfield(state, item, field);
+                auto box = readRect(state, -1);
+                lua_pop(state, 1);
+                if (box.x < output.x || box.y < output.y || box.x + box.w > output.x + output.w
+                    || box.y + box.h > output.y + output.h)
+                    throw std::invalid_argument("Drag target geometry is outside its monitor");
+                return box;
+            };
+            target.bounds = rectangle("bounds");
+            target.rect = rectangle("rect");
+            lua_getfield(state, item, "order");
+            if (!lua_isinteger(state, -1) || lua_tointeger(state, -1) < 0 || lua_tointeger(state, -1) > 1000000)
+                throw std::invalid_argument("Invalid drag target stacking order");
+            target.order = lua_tointeger(state, -1);
+            lua_pop(state, 1);
+            lua_getfield(state, item, "eligible");
+            if (lua_type(state, -1) != LUA_TBOOLEAN)
+                throw std::invalid_argument("Expected drag target eligibility");
+            target.eligible = lua_toboolean(state, -1);
+            lua_pop(state, 1);
+            if (target.eligible) {
+                lua_getfield(state, item, "window");
+                target.identity = readIdentity(state, -1);
+                lua_pop(state, 1);
+                if (!validDragIdentity(*target.identity))
+                    throw std::invalid_argument("The drag target disallows preview input");
+            }
+            lua_getfield(state, item, "excludeRects");
+            if (lua_type(state, -1) != LUA_TTABLE || lua_rawlen(state, -1) > 16)
+                throw std::invalid_argument("Invalid drag target exclusions");
+            for (size_t j = 1; j <= lua_rawlen(state, -1); ++j) {
+                lua_rawgeti(state, -1, j);
+                const auto box = readRect(state, -1);
+                lua_pop(state, 1);
+                if (box.x < output.x || box.y < output.y || box.x + box.w > output.x + output.w
+                    || box.y + box.h > output.y + output.h)
+                    throw std::invalid_argument("Drag target exclusions are outside their monitor");
+                target.excluded.push_back(box);
+            }
+            lua_pop(state, 2);
+            lease.targets.push_back(std::move(target));
+        }
+        lua_pop(state, 1);
+        const auto accepted = lease.targets.size();
+        if (accepted)
+            dragTargetOwners[owner] = std::move(lease);
+        else
+            dragTargetOwners.erase(owner);
+        synchronize();
+        lua_newtable(state);
+        field(state, "accepted", accepted);
+        dragStatus(state);
+        return 1;
+    } catch (const std::exception& error) {
+        lua_pushnil(state);
+        lua_pushstring(state, error.what());
+        return 2;
+    }
+}
+
+int dragRelease(lua_State* state) {
+    try {
+        const auto owner = stringAt(state, 1);
+        if (!hexadecimal(owner, 32))
+            throw std::invalid_argument("Invalid drag target owner");
+        dragTargetOwners.erase(owner);
+        synchronize();
+        lua_pushboolean(state, true);
+        return 1;
+    } catch (const std::exception& error) {
+        lua_pushnil(state);
+        lua_pushstring(state, error.what());
+        return 2;
+    }
+}
+
 int interactionUpdate(lua_State* state) {
     try {
         if (reloadPending)
@@ -2448,6 +2922,7 @@ int status(lua_State* state) {
     field(state, "fingerprint", STASH_BRIDGE_FINGERPRINT);
     field(state, "modulePath", modulePath);
     field(state, "hyprlandHash", GIT_COMMIT_HASH);
+    dragStatus(state);
     field(state, "reloadProtocol", 1);
     booleanField(state, "reloadPending", reloadPending);
     field(state, "pendingButtons", releasedButtons.size() + managementButtons.size() + (superClickGesture ? 1 : 0));
@@ -2513,6 +2988,8 @@ int status(lua_State* state) {
     booleanField(state, "superCornerResize", true);
     booleanField(state, "superRightResize", true);
     booleanField(state, "interactiveResize", true);
+    booleanField(state, "dragDrop", dragDropSupported);
+    field(state, "dragDropError", dragDropError);
     field(state, "fullscreenError", fullscreenError);
     field(state, "fullscreenProtocol", 1);
     field(state, "keyboardError", keyboardError);
@@ -2523,6 +3000,8 @@ int status(lua_State* state) {
 
 int prepareReload(lua_State* state) {
     reloadPending = true;
+    cancelPreviewDrag();
+    dragTargetOwners.clear();
     cancelSuperClick();
     endInteraction("bridge-reload");
     clearAllConstrainedFullscreen();
@@ -2661,6 +3140,24 @@ void renderWindow(Render::IHyprRenderer* renderer, PHLWINDOW window, PHLMONITOR 
         captureWindow = window.get();
     using Original = void (*)(Render::IHyprRenderer*, PHLWINDOW, PHLMONITOR, const Time::steady_tp&, bool, Render::eRenderPassMode, bool, bool);
     reinterpret_cast<Original>(renderWindowHook->m_original)(renderer, window, monitor, time, decorate, mode, ignorePosition, standalone);
+}
+
+void setupDragDrop() {
+    try {
+        dragFocusHook = optionalHook("setPointerFocus", "CSeatManager::setPointerFocus(", reinterpret_cast<const void*>(&dragPointerFocus));
+        dragEnterHook = optionalHook("sendEnter", "CWLDataDeviceResource::sendEnter(", reinterpret_cast<const void*>(&dragEnter));
+        dragMotionHook = optionalHook("sendMotion", "CWLDataDeviceResource::sendMotion(", reinterpret_cast<const void*>(&dragMotion));
+        dragStartHook = optionalHook("initiateDrag", "CWLDataDeviceProtocol::initiateDrag(", reinterpret_cast<const void*>(&dragStart));
+        dragFinishHook = optionalHook("dropDrag", "CWLDataDeviceProtocol::dropDrag()", reinterpret_cast<const void*>(&dragFinish));
+        dragDropSupported = true;
+    } catch (const std::exception& error) {
+        dragDropError = error.what();
+        for (auto** hook : {&dragFinishHook, &dragStartHook, &dragMotionHook, &dragEnterHook, &dragFocusHook}) {
+            if (*hook)
+                HyprlandAPI::removeFunctionHook(handle, *hook);
+            *hook = nullptr;
+        }
+    }
 }
 
 void setupPopups() {
@@ -2805,6 +3302,8 @@ APICALL EXPORT PLUGIN_DESCRIPTION_INFO PLUGIN_INIT(HANDLE plugin) {
         || !HyprlandAPI::addLuaFunction(handle, LUA_NAMESPACE, "status", status)
         || !HyprlandAPI::addLuaFunction(handle, LUA_NAMESPACE, "prepare_reload", prepareReload)
         || !HyprlandAPI::addLuaFunction(handle, LUA_NAMESPACE, "cancel_reload", cancelReload)
+        || !HyprlandAPI::addLuaFunction(handle, LUA_NAMESPACE, "drag_targets", dragTargets)
+        || !HyprlandAPI::addLuaFunction(handle, LUA_NAMESPACE, "drag_release", dragRelease)
         || !HyprlandAPI::addLuaFunction(handle, LUA_NAMESPACE, "interaction_update", interactionUpdate)
         || !HyprlandAPI::addLuaFunction(handle, LUA_NAMESPACE, "interaction_release", interactionRelease)
         || !HyprlandAPI::addLuaFunction(handle, LUA_NAMESPACE, "clear_fullscreen", clearFullscreen)
@@ -2820,6 +3319,7 @@ APICALL EXPORT PLUGIN_DESCRIPTION_INFO PLUGIN_INIT(HANDLE plugin) {
     setupPopups();
     setupHandoff();
     setupFullscreen();
+    setupDragDrop();
     keyboardFocusListener = g_pSeatManager->m_events.keyboardFocusChange.listen(keyboardFocusChanged);
     superClickFocusListener = g_pSeatManager->m_events.pointerFocusChange.listen([] {
         if (superClickGesture && g_pSeatManager->m_state.pointerFocus.lock() != superClickGesture->surface.lock())
@@ -2828,9 +3328,9 @@ APICALL EXPORT PLUGIN_DESCRIPTION_INFO PLUGIN_INIT(HANDLE plugin) {
     keyboardEventListener = Event::bus()->m_events.input.keyboard.key.listen(keyboardEvent);
     windowOpenListener = Event::bus()->m_events.window.openEarly.listen(windowOpened);
     fullscreenListener = Event::bus()->m_events.window.fullscreen.listen(fullscreenChanged);
-    lockListener = g_pSessionLockManager->m_events.lock.listen([] { cancelSuperClick(); endInteraction("locked", false); });
-    monitorListener = Event::bus()->m_events.monitor.layoutChanged.listen([] { cancelSuperClick(); endInteraction("display-changed"); });
-    workspaceListener = Event::bus()->m_events.workspace.active.listen([](PHLWORKSPACE) { cancelSuperClick(); endInteraction("workspace-changed"); });
+    lockListener = g_pSessionLockManager->m_events.lock.listen([] { cancelPreviewDrag(); dragTargetOwners.clear(); cancelSuperClick(); endInteraction("locked", false); });
+    monitorListener = Event::bus()->m_events.monitor.layoutChanged.listen([] { cancelPreviewDrag(); dragTargetOwners.clear(); cancelSuperClick(); endInteraction("display-changed"); });
+    workspaceListener = Event::bus()->m_events.workspace.active.listen([](PHLWORKSPACE) { cancelPreviewDrag(); dragTargetOwners.clear(); cancelSuperClick(); endInteraction("workspace-changed"); });
     frameTimer = makeShared<CEventLoopTimer>(std::nullopt,
         [](SP<CEventLoopTimer>, void*) { frame(); }, nullptr);
     g_pEventLoopManager->addTimer(frameTimer);
@@ -2839,6 +3339,8 @@ APICALL EXPORT PLUGIN_DESCRIPTION_INFO PLUGIN_INIT(HANDLE plugin) {
 
 APICALL EXPORT void PLUGIN_EXIT() {
     reloadPending = true;
+    cancelPreviewDrag();
+    dragTargetOwners.clear();
     if (superClickGesture) {
         // Supported reload waits for release. If forcibly unloaded, cancel the
         // frontend token; InputManager never recorded this press, so it also

@@ -69,7 +69,7 @@ class DragBridge(PreviewBridge):
             if target.get('window'):
                 fields.append('window={'+','.join(key+'='+lua(value) for key, value in target['window'].items())+'}')
             entries.append('{'+','.join(fields)+'}')
-        code = (self.probe+'assert(type('+API+'.drag_targets)=="function" and type('+API
+        code = (self.probe+'assert(info.capabilities and info.capabilities.dragDrop==true and type('+API+'.drag_targets)=="function" and type('+API
                 + '.drag_release)=="function",'+lua(RELOAD_REQUIRED)+')\n'
                 + 'local result,err='+API+'.drag_targets({owner='+lua(owner)+',targets={'
                 + ','.join(entries)+'}});assert(result,err)\n'
@@ -137,6 +137,11 @@ class DragKeeper:
         if not targets:
             self.close()
             return dict(state='idle', count=0, dragActive=False, targetId='', dropRevision=0, targetRevision=0)
+        if not self.acquired:
+            with self.stash.locked():
+                available = any(target['eligible'] for target in self.validated(targets))
+            if not available:
+                return dict(state='idle', count=0, dragActive=False, targetId='', dropRevision=0, targetRevision=0)
         # Compilation happens outside the ledger lock; check everything again
         # while the lease acquisition is serialized with stash/fold commits.
         self.bridge.ensure()

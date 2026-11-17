@@ -207,6 +207,14 @@ Item {
   readonly property bool previewCornerResizeReady:previewShortcut.cornerReady
   readonly property bool previewRightResizeReady:previewShortcut.rightReady
   readonly property bool previewInteractiveResizeReady:previewShortcut.cornerReady && previewShortcut.status.interactiveResize===true
+  readonly property var previewDropTargets: {
+    if(stopping || bridgeReloadBusy || !lifecycleReady || !PreviewInteraction.enabled(snapshot.settings)) return []
+    var values=[]
+    surfaces.forEach(function(surface) {values=values.concat(surface.previewDropTargets || [])})
+    return values.slice(-128).map(function(value,index) {return Object.assign({},value,{order:index})})
+  }
+  readonly property var previewDropFeedbackIds:previewDrops.feedbackIds
+  StashPreviewDropTargets {id:previewDrops;stash:root;targets:root.previewDropTargets}
   StashPreviewShortcut {
     id:previewShortcut
     stash:root
@@ -1206,6 +1214,7 @@ Item {
         reset:{confirming:root.resetConfirmation,busy:root.resetBusy,serial:root.resetSerial},
         previewCompatibility:{status:root.previewCompatibilityStatus,error:root.previewCompatibilityError,requestedIds:root.previewCompatibilityIds,running:!!root.previewCompatibilityWorker && root.previewCompatibilityWorker.running},
         previewShortcut:{status:previewShortcut.status,error:previewShortcut.error},
+        previewDrops:{status:previewDrops.status,error:previewDrops.error,targets:root.previewDropTargets},
         bridgeSupport:{status:root.bridgeSupportStatus,error:root.bridgeSupportError,busy:root.bridgeReloadBusy,stage:root.bridgeReloadStage,
           deferred:root.bridgeUpdateDeferred,checking:bridgeProbe.running},
         previewInteraction:{request:root.previewInteractionRequest,pendingRequest:root.previewInteractionPendingRequest,stopping:root.previewInteractionStopping,

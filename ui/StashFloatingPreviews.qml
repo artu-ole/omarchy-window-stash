@@ -82,6 +82,25 @@ Item {
   function tileList() {var result=[];for(var i=0;i<tiles.count;i++) {var tile=tiles.itemAt(i);if(tile) result.push(tile)}return result}
   function cardForKey(key) {return cardList().find(function(card) {return card.key===key}) || null}
   function foldedIconList() {return folded.iconList()}
+  function dropScene() {
+    if(!active || !visible || !captureAllowed || blocked || config.floatingPreviewInteraction!=="on" || !monitor) return []
+    var scene=[],list=cardList().slice().sort(function(first,second) {return first.z-second.z})
+    if(expanded) list=list.concat(tileList().filter(function(tile) {return tile.inViewport}))
+    list.forEach(function(card) {var entry=card.dropSceneEntry();if(entry) scene.push(entry)})
+    if(folded.visible) folded.iconList().forEach(function(icon) {
+      if(!icon.visible || icon.opacity<=0) return
+      var first=icon.mapToItem(previews.coordinateRoot,0,0),last=icon.mapToItem(previews.coordinateRoot,icon.width,icon.height)
+      var bounds={x:monitor.x+first.x,y:monitor.y+first.y,width:last.x-first.x,height:last.y-first.y}
+      if(bounds.width>0 && bounds.height>0) scene.push({monitor:screenName,viewKey:icon.groupKey,bounds:bounds,rect:bounds,excludeRects:[],eligible:false})
+    })
+    if(navigation.visible) {
+      var bounds={x:monitor.x+navigation.x,y:monitor.y+navigation.y,width:navigation.width,height:navigation.height}
+      scene.push({monitor:screenName,viewKey:"preview-navigation",bounds:bounds,rect:bounds,excludeRects:[],eligible:false})
+    }
+    // Active controls are reparented above every card and folded icon.
+    list.forEach(function(card) {var entry=card.dropControlsBlocker();if(entry) scene.push(entry)})
+    return scene.slice(-128).map(function(entry,index) {return Object.assign({},entry,{order:index})})
+  }
   function prepareFold(key,origin) {
     if(typeof key!=="string" || key.indexOf("folded-preview:")!==0 || !origin) return
     var next=Object.assign({},foldOrigins);next[key]=Geometry.rectangle(origin);foldOrigins=next

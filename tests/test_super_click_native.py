@@ -100,9 +100,11 @@ std::optional<Interaction> interaction;
 std::set<uint32_t> releasedButtons;
 std::set<uint32_t> managementButtons;
 bool endingInteraction = false, reloadPending = false, activeContentHit = false, activeManagementHit = false;
+bool cancellingDrag = false;
+bool protocolDragActive() { return false; }
 bool contentHit(const Vector2D&) { return activeContentHit; }
 bool managementHit(const Vector2D&) { return activeManagementHit; }
-bool validateInteraction() { return interaction.has_value(); }
+bool validateInteraction() { return interaction.has_value() && !endingInteraction; }
 bool currentOwner(const std::string& owner) { return interaction && interaction->owner==owner; }
 int routedMotion=0;
 bool focusPoint(const Vector2D&,uint32_t) {++routedMotion;return true;}
@@ -333,7 +335,7 @@ class SuperClickNativeTests(unittest.TestCase):
         prelude = prelude.replace('void sendPointerFrame() {}', 'void sendPointerFrame() {} void setPointerFocus(SP<CWLSurfaceResource> surface,const Vector2D&) {m_state.pointerFocus=surface;} void sendPointerButton(uint32_t,uint32_t,uint32_t) {}')
         prelude = prelude.replace('struct Layout { Drag drag;', 'struct Layout { void endDragTarget() {} Drag drag;')
         prelude = prelude.replace('struct Interaction {', 'struct Window {void* layoutTarget() {return this;}};\nstruct Identity {std::string id="source";WP<Window> window;};\nstruct Interaction {Identity identity;WP<CWLSurfaceResource> grab;Vector2D lastLocal;')
-        prelude = prelude.replace('void endInteraction(const std::string&) {interaction.reset();}', 'void endInteraction(const std::string&,bool refocus=true);\nbool changingKeyboardFocus=false;int keyboardRestores=0;\nvoid dismissPopups(const Identity&) {}\nvoid clearConstrainedFullscreen(const std::string&) {}\nvoid rememberEnd(const std::string&,const std::string&,const std::string&,Interaction*) {}\nvoid restoreKeyboard(Interaction&,bool) {++keyboardRestores;}')
+        prelude = prelude.replace('void endInteraction(const std::string&) {interaction.reset();}', 'void endInteraction(const std::string&,bool refocus=true);\nbool changingKeyboardFocus=false;int keyboardRestores=0,dragCancels=0;\nstd::function<void()> onCancelSourceDrag;\nvoid cancelSourceDrag(const std::string& id) {assert(id=="source");assert(endingInteraction && changingKeyboardFocus);++dragCancels;if(onCancelSourceDrag) onCancelSourceDrag();}\nvoid dismissPopups(const Identity&) {}\nvoid clearConstrainedFullscreen(const std::string&) {}\nvoid rememberEnd(const std::string&,const std::string&,const std::string&,Interaction*) {}\nvoid restoreKeyboard(Interaction&,bool) {++keyboardRestores;}')
         functions = ''.join(production_function(result, name)+'\n' for result, name in (
             ('bool', 'pointerReleasePending'), ('bool', 'superClickBlocked'), ('bool', 'superClickSurfaceValid'),
             ('SP<CWLSurfaceResource>', 'superClickSurface'), ('SP<CWLSurfaceResource>', 'superResizeSurface'), ('void', 'emitSuperClick'),
@@ -372,6 +374,24 @@ int main() {
  assert(managementButton({272,0},management) && !pointerReleasePending());
  interaction.emplace();endInteraction("stopped",true);
  assert(g_pInputManager->refocusCalls==1 && keyboardRestores==4);
+ // Aborting a real source DND simulates input synchronously. Both teardown
+ // guards must already be set, or a lease-expiry callback can recursively
+ // release the interaction before the outer cleanup uses its identity.
+ int reentrantCancels=0;
+ onCancelSourceDrag=[&] {
+  assert(endingInteraction && changingKeyboardFocus && interaction);
+  ++reentrantCancels;
+  auto owner=interaction->owner;
+  Event::SCallbackInfo motion;mouseMove({345,245},motion);
+  assert(!motion.cancelled && routedMotion==0);
+  endInteraction("expired-reentrant",false);
+  assert(interaction && interaction->owner==owner);
+ };
+ activeContentHit=true;interaction.emplace();endInteraction("expired",false);
+ assert(!interaction && !endingInteraction && !changingKeyboardFocus);
+ assert(reentrantCancels==1 && dragCancels==5 && keyboardRestores==5);
+ assert(g_pInputManager->refocusCalls==1 && !pointerReleasePending());
+ onCancelSourceDrag={};activeContentHit=false;
  layer->root.reset();wrapper->owner.reset();CWLSurface::current.reset();
 }
 """

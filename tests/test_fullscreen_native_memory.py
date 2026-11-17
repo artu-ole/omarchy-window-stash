@@ -217,6 +217,7 @@ bool sameWindow(const Identity& identity, CWindow* window, bool) { return identi
 // result models focus moving to an independent visible application.
 PHLWINDOW keyboardWindow() { return actualKeyboardTarget; }
 bool consumeFullscreenTransition(const PHLWINDOW&) { return false; }
+bool consumeDragActivation(const PHLWINDOW&, bool) { return false; }
 bool guardActivation(const PHLWINDOW& candidate, bool forced, const std::string& origin) {
  lastForced = forced; lastOrigin = origin;
  if (interaction && sameWindow(interaction->identity,candidate.get(),true)) { ++restores; return true; }

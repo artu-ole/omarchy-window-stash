@@ -189,11 +189,17 @@ fills the miniature; keyboard commands require keyboard focus. Fullscreen remain
 after stopping input. For continuous picture-in-picture, choose **Always live**
 and **Enhanced** support.
 
+File drag-and-drop works between normal windows and previews, including two
+previews. Enter interaction on a preview source; destinations accept drops without
+activating input. Expand grouped previews to choose a window. Drops briefly refresh
+snapshots before restoring the saved update policy. Verified with native Wayland
+Flea and Brave; applications decide which files and drop actions they accept.
+
 **Stop**, the exit shortcut or an outside click ends interaction; pointer leave
 does not. Use **Stop** or **Manage** before moving. Optional interactive resize
 handles pause app input during a drag and resume when the new frame is ready.
 Modal dialogs, overflowing popups and external activation/window-management requests
-restore the full window. Pointer-locked apps, cross-window drag-and-drop and
+restore the full window. Pointer-locked apps and
 input-method popup positioning require restoration. Interaction respects
 `no_screen_share`; keyboard input also respects `no_focus`.
 
