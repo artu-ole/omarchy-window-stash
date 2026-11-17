@@ -169,6 +169,7 @@ Item {
   function finishResizeShortcut() {
     var pending=resizeShortcut;resizeShortcut=null
     if(!pending) return false
+    if(typeof stash.previewResizeCursor==="function") stash.previewResizeCursor(pending.serial,"")
     var card=cardForKey(pending.key)
     if(card && card.resizing) card.endResizeGesture()
     return true
@@ -180,6 +181,7 @@ Item {
       var front=shortcutFrontAt(x,y),corner=front ? front.shortcutRightResizeCorner(x,y) : ""
       if(!corner || !front.beginResizeGesture(corner,true,true)) return false
       resizeShortcut={serial:serial,key:front.key,identity:front.shortcutIdentity(),corner:corner,x:x,y:y,right:true}
+      if(typeof stash.previewResizeCursor==="function") stash.previewResizeCursor(serial,corner)
       return true
     }
     var pending=resizeShortcut
@@ -202,7 +204,9 @@ Item {
       var front=shortcutFrontAt(x,y),corner=front ? front.shortcutResizeCorner(x,y) : ""
       if(corner) {
         if(stash.previewCornerResizeReady!==true || !front.beginResizeGesture(corner,true)) return false
-        resizeShortcut={serial:serial,key:front.key,identity:front.shortcutIdentity(),corner:corner,x:x,y:y};return true
+        resizeShortcut={serial:serial,key:front.key,identity:front.shortcutIdentity(),corner:corner,x:x,y:y}
+        if(typeof stash.previewResizeCursor==="function") stash.previewResizeCursor(serial,corner)
+        return true
       }
       var candidate=shortcutCardAt(x,y)
       if(!candidate || !candidate.interactionReady(true)) return false

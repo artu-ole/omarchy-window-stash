@@ -26,6 +26,7 @@
 #include <hyprland/src/protocols/PointerConstraints.hpp>
 #include <hyprland/src/protocols/core/Compositor.hpp>
 #include <hyprland/src/protocols/core/DataDevice.hpp>
+#include <hyprland/src/pointer/cursor/CursorShapeOverrideController.hpp>
 #include <hyprland/src/render/Renderer.hpp>
 #include <hyprland/src/state/MonitorState.hpp>
 #include <xkbcommon/xkbcommon-keysyms.h>
@@ -273,9 +274,12 @@ struct SuperClickGesture {
     bool cancelled = false;
     bool clickCancelled = false;
     uint32_t button = 272;
+    bool resizeCursorDeclined = false;
 };
 std::optional<SuperClickGesture> superClickGesture;
 uint32_t superClickSerial = 0;
+uint32_t resizeCursorSerial = 0;
+std::string resizeCursorShape;
 bool pointerReleasePending() {
     return !releasedButtons.empty() || !managementButtons.empty() || superClickGesture.has_value();
 }
@@ -1897,11 +1901,51 @@ void emitSuperClick(const SuperClickGesture& gesture, const std::string& phase, 
             + std::to_string(position.x) + "," + std::to_string(position.y)});
 }
 
+void clearResizeCursor() {
+    if (!resizeCursorSerial)
+        return;
+    resizeCursorSerial = 0;
+    resizeCursorShape.clear();
+    if (Pointer::Cursor::overrideController)
+        Pointer::Cursor::overrideController->unsetOverride(Pointer::Cursor::CURSOR_OVERRIDE_WINDOW_EDGE);
+}
+
+bool setResizeCursor(uint32_t serial, const std::string& corner) {
+    if (!superClickGesture || superClickGesture->serial != serial)
+        return false;
+    if (corner.empty()) {
+        // A cancelled frontend request cannot be revived by an earlier
+        // one-shot process that reaches the compositor after this clear.
+        superClickGesture->resizeCursorDeclined = true;
+        clearResizeCursor();
+        return true;
+    }
+    if (superClickGesture->cancelled || superClickGesture->resizeCursorDeclined
+        || (superClickGesture->button != 272 && superClickGesture->button != 273)
+        || superClickBlocked(true) || !superClickSurfaceValid(superClickGesture->surface.lock())
+        || !Pointer::Cursor::overrideController)
+        return false;
+    std::string shape;
+    if (corner == "top-left" || corner == "bottom-right")
+        shape = "nwse-resize";
+    else if (corner == "top-right" || corner == "bottom-left")
+        shape = "nesw-resize";
+    else
+        return false;
+    if (resizeCursorSerial == serial)
+        return resizeCursorShape == shape;
+    resizeCursorSerial = serial;
+    resizeCursorShape = shape;
+    Pointer::Cursor::overrideController->setOverride(shape, Pointer::Cursor::CURSOR_OVERRIDE_WINDOW_EDGE);
+    return resizeCursorSerial == serial && superClickGesture && !superClickGesture->cancelled;
+}
+
 void cancelSuperClick() {
     // Retain the filter until the physical release. The consuming press never
     // entered Qt, a source application, or the window-manager mouse bindings.
     if (superClickGesture)
         superClickGesture->cancelled = true;
+    clearResizeCursor();
 }
 
 void superClickMotion(const Vector2D& position, bool report = false) {
@@ -1912,7 +1956,7 @@ void superClickMotion(const Vector2D& position, bool report = false) {
         std::hypot(position.x - gesture.position.x, position.y - gesture.position.y));
     const auto surface = gesture.surface.lock();
     if (!surface || superClickBlocked(true) || !superClickSurfaceValid(surface)) {
-        gesture.cancelled = true;
+        cancelSuperClick();
         return;
     }
     // The physical press belongs to this exact layer until release, even if a
@@ -1935,6 +1979,7 @@ bool superClickButton(const IPointer::SButtonEvent& event, Event::SCallbackInfo&
         superClickMotion(position);
         const auto gesture = *superClickGesture;
         superClickGesture.reset();
+        clearResizeCursor();
         info.cancelled = true;
         emitSuperClick(gesture, gesture.cancelled ? "cancel"
             : gesture.maximumDisplacement > 6 ? "drag-release" : gesture.clickCancelled ? "cancel" : "release", position);
@@ -1985,8 +2030,14 @@ void mouseMove(const Vector2D& global, Event::SCallbackInfo& info) {
     if (protocolDragActive() || cancellingDrag)
         return; // The compositor owns real DND hit-testing and data-device motion.
     superClickMotion(global, true);
-    if (!managementButtons.empty() || superClickGesture)
+    if (!managementButtons.empty() || superClickGesture) {
+        // Once Qt accepted a resize, its IPC gesture stream owns motion.
+        // Ordinary edge-hover processing must not replace the cursor when
+        // this physical drag leaves the preview's previous input mask.
+        if (superClickGesture && resizeCursorSerial == superClickGesture->serial)
+            info.cancelled = true;
         return;
+    }
     if (!validateInteraction() || (!contentHit(global) && interaction->buttons.empty()))
         return;
     const auto owner = interaction->owner;
@@ -2521,6 +2572,26 @@ int interactionStatus(lua_State* state) {
     }
 }
 
+int resizeCursor(lua_State* state) {
+    try {
+        if (lua_type(state, 1) != LUA_TTABLE)
+            throw std::invalid_argument("Expected a preview resize cursor request");
+        lua_getfield(state, 1, "serial");
+        if (!lua_isinteger(state, -1) || lua_tointeger(state, -1) < 1
+            || static_cast<uint64_t>(lua_tointeger(state, -1)) > std::numeric_limits<uint32_t>::max())
+            throw std::invalid_argument("Invalid preview resize gesture serial");
+        const auto serial = static_cast<uint32_t>(lua_tointeger(state, -1));
+        lua_pop(state, 1);
+        const auto corner = stringField(state, 1, "corner");
+        lua_pushboolean(state, setResizeCursor(serial, corner));
+        return 1;
+    } catch (const std::exception& error) {
+        lua_pushnil(state);
+        lua_pushstring(state, error.what());
+        return 2;
+    }
+}
+
 void dragStatus(lua_State* state) {
     booleanField(state, "dragActive", protocolDragActive());
     const auto id = dragDestination ? dragDestination->identity.id : dragFeedback ? dragFeedback->identity.id : "";
@@ -2929,6 +3000,9 @@ int status(lua_State* state) {
     field(state, "pendingButtons", releasedButtons.size() + managementButtons.size() + (superClickGesture ? 1 : 0));
     field(state, "pendingManagementButtons", managementButtons.size());
     field(state, "pendingSuperClick", superClickGesture ? 1 : 0);
+    booleanField(state, "resizeCursorActive", resizeCursorSerial != 0);
+    field(state, "resizeCursorSerial", resizeCursorSerial);
+    field(state, "resizeCursorShape", resizeCursorShape);
     field(state, "pendingKeys", releasedKeys.size());
     // Keep filtering synthetic cleanup's later physical releases until they
     // arrive. Removing hooks earlier could leak a release to another window or
@@ -2988,6 +3062,7 @@ int status(lua_State* state) {
     booleanField(state, "superClickActivation", true);
     booleanField(state, "superCornerResize", true);
     booleanField(state, "superRightResize", true);
+    booleanField(state, "resizeCursor", true);
     booleanField(state, "interactiveResize", true);
     booleanField(state, "dragDrop", dragDropSupported);
     field(state, "dragDropError", dragDropError);
@@ -3305,6 +3380,7 @@ APICALL EXPORT PLUGIN_DESCRIPTION_INFO PLUGIN_INIT(HANDLE plugin) {
         || !HyprlandAPI::addLuaFunction(handle, LUA_NAMESPACE, "cancel_reload", cancelReload)
         || !HyprlandAPI::addLuaFunction(handle, LUA_NAMESPACE, "drag_targets", dragTargets)
         || !HyprlandAPI::addLuaFunction(handle, LUA_NAMESPACE, "drag_release", dragRelease)
+        || !HyprlandAPI::addLuaFunction(handle, LUA_NAMESPACE, "resize_cursor", resizeCursor)
         || !HyprlandAPI::addLuaFunction(handle, LUA_NAMESPACE, "interaction_update", interactionUpdate)
         || !HyprlandAPI::addLuaFunction(handle, LUA_NAMESPACE, "interaction_release", interactionRelease)
         || !HyprlandAPI::addLuaFunction(handle, LUA_NAMESPACE, "clear_fullscreen", clearFullscreen)
@@ -3323,7 +3399,9 @@ APICALL EXPORT PLUGIN_DESCRIPTION_INFO PLUGIN_INIT(HANDLE plugin) {
     setupDragDrop();
     keyboardFocusListener = g_pSeatManager->m_events.keyboardFocusChange.listen(keyboardFocusChanged);
     superClickFocusListener = g_pSeatManager->m_events.pointerFocusChange.listen([] {
-        if (superClickGesture && g_pSeatManager->m_state.pointerFocus.lock() != superClickGesture->surface.lock())
+        if (superClickGesture && !superClickSurfaceValid(superClickGesture->surface.lock()))
+            cancelSuperClick();
+        else if (superClickGesture && g_pSeatManager->m_state.pointerFocus.lock() != superClickGesture->surface.lock())
             superClickGesture->clickCancelled = true;
     });
     keyboardEventListener = Event::bus()->m_events.input.keyboard.key.listen(keyboardEvent);
@@ -3340,6 +3418,7 @@ APICALL EXPORT PLUGIN_DESCRIPTION_INFO PLUGIN_INIT(HANDLE plugin) {
 
 APICALL EXPORT void PLUGIN_EXIT() {
     reloadPending = true;
+    clearResizeCursor();
     cancelPreviewDrag();
     dragTargetOwners.clear();
     if (superClickGesture) {

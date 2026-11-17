@@ -87,6 +87,17 @@ struct EventManager {
  std::function<void()> onPost;
  void postEvent(IPCEvent event) { events.push_back(event); if (onPost) onPost(); }
 };
+namespace Pointer::Cursor {
+enum Group {CURSOR_OVERRIDE_UNKNOWN=0,CURSOR_OVERRIDE_WINDOW_EDGE,CURSOR_OVERRIDE_DND,CURSOR_OVERRIDE_SPECIAL_ACTION};
+struct Controller {
+ std::array<std::string,4> values;
+ int sets=0,unsets=0;
+ std::function<void()> onSet;
+ void setOverride(const std::string& name,Group group) {values[group]=name;++sets;if(onSet) onSet();}
+ void unsetOverride(Group group) {values[group].clear();++unsets;}
+};
+auto overrideController=std::make_unique<Controller>();
+}
 auto g_pInputManager = std::make_unique<Input>();
 auto g_pSeatManager = std::make_unique<Seat>();
 auto g_pSessionLockManager = std::make_unique<Lock>();
@@ -309,10 +320,11 @@ class SuperClickNativeTests(unittest.TestCase):
     def test_exact_layer_chord_pairing_cancellation_and_lifecycle(self):
         source = (ROOT/'native/preview.cpp').read_text()
         structure = re.search(r'^struct SuperClickGesture \{.*?^\};', source, re.M | re.S)[0]
-        state = '\nstd::optional<SuperClickGesture> superClickGesture;\nuint32_t superClickSerial = 0;\n'
+        state = '\nstd::optional<SuperClickGesture> superClickGesture;\nuint32_t superClickSerial = 0;\nuint32_t resizeCursorSerial = 0;\nstd::string resizeCursorShape;\n'
         functions = ''.join(production_function(result, name)+'\n' for result, name in (
             ('bool', 'pointerReleasePending'), ('bool', 'superClickBlocked'), ('bool', 'superClickSurfaceValid'),
             ('SP<CWLSurfaceResource>', 'superClickSurface'), ('SP<CWLSurfaceResource>', 'superResizeSurface'), ('void', 'emitSuperClick'),
+            ('void', 'clearResizeCursor'), ('bool', 'setResizeCursor'),
             ('void', 'cancelSuperClick'), ('void', 'superClickMotion'), ('bool', 'superClickButton'),
             ('bool', 'managementButton'), ('void', 'mouseMove')))
         with tempfile.TemporaryDirectory(prefix='stash-super-click-native-') as temporary:
@@ -329,7 +341,7 @@ class SuperClickNativeTests(unittest.TestCase):
     def test_cleanup_preserves_owned_management_and_super_pointer_focus(self):
         source = (ROOT/'native/preview.cpp').read_text()
         structure = re.search(r'^struct SuperClickGesture \{.*?^\};', source, re.M | re.S)[0]
-        state = '\nstd::optional<SuperClickGesture> superClickGesture;\nuint32_t superClickSerial = 0;\n'
+        state = '\nstd::optional<SuperClickGesture> superClickGesture;\nuint32_t superClickSerial = 0;\nuint32_t resizeCursorSerial = 0;\nstd::string resizeCursorShape;\n'
         prelude = PRELUDE.replace('struct Input {', 'struct Input { int refocusCalls=0; std::function<void()> onRefocus; void refocus() {++refocusCalls;if(onRefocus) onRefocus();}')
         prelude = prelude.replace('struct Vector2D {', 'template<class T> bool operator==(const WP<T>& first,const SP<T>& second) {return first.lock()==second;}\nstruct Vector2D {')
         prelude = prelude.replace('void sendPointerFrame() {}', 'void sendPointerFrame() {} void setPointerFocus(SP<CWLSurfaceResource> surface,const Vector2D&) {m_state.pointerFocus=surface;} void sendPointerButton(uint32_t,uint32_t,uint32_t) {}')
@@ -339,6 +351,7 @@ class SuperClickNativeTests(unittest.TestCase):
         functions = ''.join(production_function(result, name)+'\n' for result, name in (
             ('bool', 'pointerReleasePending'), ('bool', 'superClickBlocked'), ('bool', 'superClickSurfaceValid'),
             ('SP<CWLSurfaceResource>', 'superClickSurface'), ('SP<CWLSurfaceResource>', 'superResizeSurface'), ('void', 'emitSuperClick'),
+            ('void', 'clearResizeCursor'), ('bool', 'setResizeCursor'),
             ('void', 'cancelSuperClick'), ('void', 'superClickMotion'), ('bool', 'superClickButton'),
             ('bool', 'managementButton'), ('void', 'mouseMove'), ('void', 'endInteraction')))
         caller = r"""
@@ -401,6 +414,108 @@ int main() {
             compiled=subprocess.run(['c++','-std=c++20','-O1','-g','-fsanitize=address','-fno-omit-frame-pointer',
                                      '-Wall','-Wextra','-Werror',str(test_source),'-o',str(binary)],
                                     capture_output=True,text=True,timeout=30)
+            self.assertEqual(compiled.returncode,0,compiled.stderr)
+            result=subprocess.run([str(binary)],capture_output=True,text=True,timeout=10,
+                                  env=dict(os.environ,ASAN_OPTIONS='detect_leaks=0:halt_on_error=1'))
+            self.assertEqual(result.returncode,0,result.stderr)
+
+
+    def test_confirmed_resize_cursor_ownership_pairing_and_cleanup(self):
+        source=(ROOT/'native/preview.cpp').read_text()
+        structure=re.search(r'^struct SuperClickGesture \{.*?^\};',source,re.M|re.S)[0]
+        state='\nstd::optional<SuperClickGesture> superClickGesture;\nuint32_t superClickSerial=0,resizeCursorSerial=0;\nstd::string resizeCursorShape;\n'
+        functions='\n'.join(production_function(result,name) for result,name in (
+            ('bool','superClickBlocked'),('bool','superClickSurfaceValid'),
+            ('SP<CWLSurfaceResource>','superClickSurface'),('SP<CWLSurfaceResource>','superResizeSurface'),
+            ('void','emitSuperClick'),('void','clearResizeCursor'),('bool','setResizeCursor'),
+            ('void','cancelSuperClick'),('void','superClickMotion'),('bool','superClickButton'),
+            ('void','mouseMove')))
+        caller=r"""
+int main(){
+ using namespace Desktop::View;
+ using namespace Pointer::Cursor;
+ auto source=std::make_shared<CWLSurfaceResource>();auto wrapper=std::make_shared<CWLSurface>();
+ auto layer=std::make_shared<CLayerSurface>();wrapper->root=source;wrapper->owner=layer;layer->root=wrapper;
+ CWLSurface::current=wrapper;g_pSeatManager->m_state.pointerFocus=source;
+ auto other=std::make_shared<CWLSurfaceResource>();
+ auto press=[](uint32_t button){Event::SCallbackInfo info;assert(superClickButton({button,1},info) && info.cancelled);return superClickGesture->serial;};
+ auto release=[](uint32_t button){Event::SCallbackInfo info;assert(superClickButton({button,0},info) && info.cancelled);};
+ overrideController->values[CURSOR_OVERRIDE_WINDOW_EDGE]="foreign-edge";
+ overrideController->values[CURSOR_OVERRIDE_DND]="foreign-dnd";
+ overrideController->values[CURSOR_OVERRIDE_SPECIAL_ACTION]="foreign-special";
+ clearResizeCursor();assert(overrideController->unsets==0 && overrideController->values[CURSOR_OVERRIDE_WINDOW_EDGE]=="foreign-edge");
+ for(uint32_t button:{272U,273U}){
+  for(const auto& corner:{"top-left","top-right","bottom-left","bottom-right"}){
+   const std::string expected=std::string(corner)=="top-left" || std::string(corner)=="bottom-right" ? "nwse-resize" : "nesw-resize";
+   g_pInputManager->modifiers=64;g_pSeatManager->m_state.pointerFocus=source;
+   const auto serial=press(button);const auto sets=overrideController->sets;
+   assert(resizeCursorSerial==0 && !setResizeCursor(serial+1,corner));
+   assert(!setResizeCursor(serial,"left") && overrideController->sets==sets);
+   assert(setResizeCursor(serial,corner) && resizeCursorSerial==serial && resizeCursorShape==expected);
+   assert(overrideController->values[CURSOR_OVERRIDE_WINDOW_EDGE]==expected);
+   assert(setResizeCursor(serial,corner) && overrideController->sets==sets+1);
+   assert(!setResizeCursor(serial,expected=="nwse-resize" ? "top-right" : "top-left"));
+   // Native motion continues outside the previous input mask, while normal
+   // compositor edge-hover handling is suppressed for this accepted resize.
+   g_pSeatManager->m_state.pointerFocus=other;Event::SCallbackInfo motion;
+   mouseMove({450,350},motion);assert(motion.cancelled && resizeCursorSerial==serial);
+   g_pInputManager->modifiers=0;release(button);
+   assert(!superClickGesture && resizeCursorSerial==0 && resizeCursorShape.empty());
+   assert(overrideController->values[CURSOR_OVERRIDE_WINDOW_EDGE].empty());
+   assert(overrideController->values[CURSOR_OVERRIDE_DND]=="foreign-dnd");
+   assert(overrideController->values[CURSOR_OVERRIDE_SPECIAL_ACTION]=="foreign-special");
+   assert(!setResizeCursor(serial,corner));
+  }
+ }
+ // A queued setter may run after frontend cancellation but before the physical
+ // release. Declining the live serial prevents that stale process reviving it.
+ g_pInputManager->modifiers=64;g_pSeatManager->m_state.pointerFocus=source;
+ auto serial=press(273);overrideController->values[CURSOR_OVERRIDE_WINDOW_EDGE]="foreign-edge";
+ const auto unsets=overrideController->unsets;
+ assert(setResizeCursor(serial,"") && !setResizeCursor(serial,"bottom-right"));
+ assert(overrideController->unsets==unsets && overrideController->values[CURSOR_OVERRIDE_WINDOW_EDGE]=="foreign-edge");
+ release(273);
+ serial=press(273);assert(setResizeCursor(serial,"bottom-right"));
+ assert(setResizeCursor(serial,"") && !setResizeCursor(serial,"bottom-right") && resizeCursorSerial==0);
+ release(273);
+ const auto old=serial;serial=press(273);assert(setResizeCursor(serial,"top-right"));
+ assert(!setResizeCursor(old,"") && resizeCursorSerial==serial);
+ cancelSuperClick();assert(superClickGesture && superClickGesture->cancelled && resizeCursorSerial==0);
+ assert(!setResizeCursor(serial,"top-right"));release(273);
+ // Every lifecycle rejection clears immediately while retaining its matching
+ // release filter. No other cursor override group is touched.
+ for(int reason=0;reason<6;++reason){
+  g_pSeatManager->m_state.pointerFocus=source;serial=press(273);assert(setResizeCursor(serial,"top-left"));
+  if(reason==0)reloadPending=true;
+  if(reason==1)g_pSessionLockManager->locked=true;
+  if(reason==2)source->m_mapped=false;
+  if(reason==3)g_pInputManager->constrained=true;
+  if(reason==4)g_pInputManager->m_exclusiveLSes.push_back(1);
+  if(reason==5)g_layoutManager->drag.dragging=true;
+  superClickMotion({500,350},true);
+  assert(superClickGesture && superClickGesture->cancelled && resizeCursorSerial==0);
+  assert(!setResizeCursor(serial,"top-left"));release(273);
+  reloadPending=false;g_pSessionLockManager->locked=false;source->m_mapped=true;
+  g_pInputManager->constrained=false;g_pInputManager->m_exclusiveLSes.clear();g_layoutManager->drag.dragging=false;
+ }
+ // Override notifications can be reentrant; cancellation during the setter
+ // must not leave ownership behind or report a still-active cursor.
+ g_pSeatManager->m_state.pointerFocus=source;serial=press(272);
+ overrideController->onSet=[] {cancelSuperClick();};
+ assert(!setResizeCursor(serial,"bottom-left") && resizeCursorSerial==0);
+ overrideController->onSet={};release(272);
+ assert(overrideController->values[CURSOR_OVERRIDE_DND]=="foreign-dnd");
+ assert(overrideController->values[CURSOR_OVERRIDE_SPECIAL_ACTION]=="foreign-special");
+ assert(resizeCursorShape.empty());
+ layer->root.reset();wrapper->owner.reset();CWLSurface::current.reset();
+}
+"""
+        with tempfile.TemporaryDirectory(prefix='stash-resize-cursor-native-') as temporary:
+            test_source=Path(temporary)/'test.cpp';binary=Path(temporary)/'test'
+            test_source.write_text(PRELUDE+structure+state+functions+caller)
+            compiled=subprocess.run(['c++','-std=c++20','-O1','-g','-fsanitize=address','-fno-omit-frame-pointer',
+                                     '-Wall','-Wextra','-Werror',str(test_source),'-o',str(binary)],
+                                    capture_output=True,text=True,timeout=40)
             self.assertEqual(compiled.returncode,0,compiled.stderr)
             result=subprocess.run([str(binary)],capture_output=True,text=True,timeout=10,
                                   env=dict(os.environ,ASAN_OPTIONS='detect_leaks=0:halt_on_error=1'))

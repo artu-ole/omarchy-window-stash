@@ -20,12 +20,15 @@ Item {
   property var status:({state:"idle"})
   readonly property bool cornerReady:resizeWanted && status.state==="ready" && status.cornerResize===true
   readonly property bool rightReady:resizeWanted && status.state==="ready" && status.rightResize===true
+  readonly property bool cursorReady:resizeWanted && status.state==="ready" && status.resizeCursor===true
+  property var pendingCursor:null
   property string error:""
   signal gesture(real serial,string phase,real x,real y)
   signal resizeGesture(real serial,string phase,real x,real y)
 
   readonly property string preparePolicy:JSON.stringify([wanted,resizeWanted])
   onPreparePolicyChanged: {
+    if(pendingCursor && pendingCursor.corner) pendingCursor=null
     attempted=false;status={state:"idle"};error=""
     if(prepare.running) prepare.signal(15)
     if(!wanted) {
@@ -33,6 +36,7 @@ Item {
     } else prepareDelay.restart()
   }
   onBridgeStampChanged: {
+    if(pendingCursor && pendingCursor.corner) pendingCursor=null
     if(stash.bridgeSupportStatus.state==="current") {
       status={state:"idle"};error=""
       attempted=false
@@ -50,16 +54,42 @@ Item {
   }
   function nativeEvent(name,data) {
     var resize=name==="window-stash-super-resize"
-    if((name!=="window-stash-super-click" && !resize) || !wanted || (resize && !rightReady)) return false
+    if(name!=="window-stash-super-click" && !resize) return false
     var parts=String(data || "").split(",")
     if(parts.length!==4 || !/^\d+$/.test(parts[0]) || ["press","move","release","drag-release","cancel"].indexOf(parts[1])<0
         || !parts[2].trim() || !parts[3].trim()) return false
     var serial=Number(parts[0]),x=Number(parts[2]),y=Number(parts[3])
     if(!Number.isInteger(serial) || serial<=0 || serial>4294967295 || !Number.isFinite(x) || !Number.isFinite(y)
         || Math.abs(x)>1000000 || Math.abs(y)>1000000) return false
+    if(["release","drag-release","cancel"].indexOf(parts[1])>=0 && pendingCursor && pendingCursor.serial===serial) pendingCursor=null
+    if(!wanted || (resize && !rightReady)) return false
     if(resize) resizeGesture(serial,parts[1],x,y)
     else gesture(serial,parts[1],x,y)
     return true
+  }
+  function setResizeCursor(serial,corner) {
+    if(!Number.isInteger(serial) || serial<=0 || serial>4294967295
+        || ["","top-left","top-right","bottom-left","bottom-right"].indexOf(corner)<0
+        || (corner && (!wanted || !cursorReady))) return false
+    pendingCursor={serial:serial,corner:corner};sendResizeCursor()
+    return true
+  }
+  function sendResizeCursor() {
+    if(resizeCursor.running || !pendingCursor) return
+    var request=pendingCursor;pendingCursor=null
+    if(request.corner && (!wanted || !cursorReady)) return
+    // Only the bounded integer and whitelisted corner enter Lua. Native code
+    // checks that this serial still owns the physical preview resize gesture.
+    resizeCursor.command=["hyprctl","repl","local api=hl.plugin and hl.plugin.window_stash_preview; if api and type(api.resize_cursor)=='function' then api.resize_cursor({serial="
+      +request.serial+",corner='"+request.corner+"'}) end"]
+    resizeCursor.running=true
+  }
+  Process {
+    id:resizeCursor
+    objectName:"preview-resize-cursor"
+    stdout:StdioCollector {}
+    stderr:StdioCollector {}
+    onExited:shortcut.sendResizeCursor()
   }
   Timer {id:prepareDelay;interval:100;onTriggered:shortcut.beginPrepare()}
   Process {

@@ -62,6 +62,8 @@ ShellRoot {
     property point pointerPosition:Qt.point(0,0)
     property int begun:0
     property var shapes:[]
+    property var cursors:[]
+    function previewResizeCursor(serial,corner) {cursors=cursors.concat([{serial:serial,corner:corner}]);return true}
     property string restored:""
     signal pointerClicked(real x,real y,int button)
     signal snapshotChanged()
@@ -212,6 +214,7 @@ ShellRoot {
           check(!previews.handleActivationShortcut(serial,"press",point.x,point.y) && !cover.resizing,"A legacy bridge without motion support began corner resizing")
           fake.previewCornerResizeReady=true
           check(previews.handleActivationShortcut(serial,"press",point.x,point.y) && cover.resizing && cover.resizeFreeAspect,"Super corner did not start free resize with interaction off")
+          check(fake.cursors.length===1 && fake.cursors[0].serial===serial && fake.cursors[0].corner==="bottom-right","Accepted Super+left corner did not confirm the resize cursor")
           var ratio=cover.width/cover.height,anchorX=cover.x,anchorY=cover.y
           check(previews.handleActivationShortcut(serial,"move",point.x+120,point.y+10),"Native corner motion was rejected")
           check(Math.abs(cover.width/cover.height-ratio)>.2 && cover.x===anchorX && cover.y===anchorY,"Super corner did not independently reshape around its opposite corner")
@@ -232,10 +235,13 @@ ShellRoot {
           var quad=[{x:.25,y:.25,dx:-25,dy:-55},{x:.75,y:.25,dx:45,dy:-15},
                     {x:.25,y:.75,dx:-15,dy:35},{x:.75,y:.75,dx:40,dy:10}]
           quad.forEach(function(test) {
+            var cursorCount=fake.cursors.length
             var before={x:cover.x,y:cover.y,width:cover.width,height:cover.height},bounds=cover.globalRectOf(cover)
             var x=bounds.x+bounds.width*test.x,y=bounds.y+bounds.height*test.y,id=++serial
             check(previews.handleResizeShortcut(id,"press",x,y),"Right interior drag did not begin")
             check(cover.resizing && cover.resizeFreeAspect,"Right drag was not a free-aspect resize")
+            var corner=(test.y<.5 ? "top" : "bottom")+"-"+(test.x<.5 ? "left" : "right")
+            check(fake.cursors.length===cursorCount+1 && fake.cursors[cursorCount].serial===id && fake.cursors[cursorCount].corner===corner,"Accepted right drag did not confirm its chosen diagonal")
             check(!previews.handleResizeShortcut(id+1,"move",x+100,y+100) && cover.resizing,"Unrelated serial changed an owned resize")
             check(previews.handleResizeShortcut(id,"move",x+test.dx,y+test.dy),"Right resize motion was rejected")
             var expectedW=before.width+(test.x<.5 ? -test.dx : test.dx),expectedH=before.height+(test.y<.5 ? -test.dy : test.dy)
@@ -243,8 +249,10 @@ ShellRoot {
             var anchorX=before.x+(test.x<.5 ? before.width : 0),anchorY=before.y+(test.y<.5 ? before.height : 0)
             check(Math.abs(cover.x+(test.x<.5 ? cover.width : 0)-anchorX)<1 && Math.abs(cover.y+(test.y<.5 ? cover.height : 0)-anchorY)<1,"Right resize moved its opposite anchor")
             check(previews.handleResizeShortcut(id,"drag-release",x+test.dx,y+test.dy) && !cover.resizing,"Right resize did not finish")
+            check(fake.cursors.length===cursorCount+2 && fake.cursors[cursorCount+1].serial===id && fake.cursors[cursorCount+1].corner==="","Right drag did not clean its exact cursor")
           })
           var bounds=cover.globalRectOf(cover),x=bounds.x+bounds.width*.7,y=bounds.y+bounds.height*.7
+          var rejectedCursorCount=fake.cursors.length
           fake.previewRightResizeReady=false
           check(!previews.handleResizeShortcut(++serial,"press",x,y),"A legacy bridge accepted right resizing")
           fake.previewRightResizeReady=true
@@ -253,6 +261,7 @@ ShellRoot {
           setting("floatingPreviewSizing","free");setting("floatingPreviewLock","locked")
           check(!previews.handleResizeShortcut(++serial,"press",x,y),"Locked placement accepted right resizing")
           setting("floatingPreviewLock","unlocked")
+          check(fake.cursors.length===rejectedCursorCount,"A locked/preset/legacy rejection requested a resize cursor")
           check(previews.handleResizeShortcut(++serial,"press",x,y),"Cancel fixture did not begin")
           check(previews.handleResizeShortcut(serial,"cancel",x,y) && !cover.resizing && !previews.resizeShortcut,"Right cancellation retained an owned drag")
           check(!previews.handleResizeShortcut(serial,"release",x,y),"Cancelled right resize replayed its release")

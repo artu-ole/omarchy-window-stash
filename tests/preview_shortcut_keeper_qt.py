@@ -54,6 +54,7 @@ ShellRoot {
   }
   function check(value,message) {if(!value) throw new Error(message)}
   function process() {return shortcut.children.find(function(item) {return item.objectName==="preview-shortcut-prepare"})}
+  function cursorProcess() {return shortcut.children.find(function(item) {return item.objectName==="preview-resize-cursor"})}
   function enabled(value) {fake.snapshot={settings:{presentation:"previews",floatingPreviewInteraction:value ? "on" : "off",floatingPreviewSizing:"preset"},windows:[{id:"one",phase:"stashed"}]}}
   Timer {
     interval:30;repeat:true;running:true
@@ -116,6 +117,7 @@ ShellRoot {
           check(!shortcut.cornerReady,"A stale click-only ready message claimed corner drag support")
           shortcut.message({state:"ready",cornerResize:true});process().finish(0)
           check(shortcut.cornerReady && !shortcut.rightReady,"Legacy corner support claimed right resize")
+          check(!shortcut.cursorReady && !shortcut.setResizeCursor(10,"top-left") && cursorProcess().starts===0,"An older bridge received an unsupported cursor command")
           check(!shortcut.nativeEvent("window-stash-super-resize","1,press,1,2"),"An older bridge accepted a right resize event")
           shortcut.message({state:"ready",cornerResize:true,rightResize:true})
           check(shortcut.rightReady,"Verified right resize support did not become ready")
@@ -125,8 +127,37 @@ ShellRoot {
             check(shortcut.nativeEvent("window-stash-super-resize","17,"+phase+",-1200.5,260.25"),"Right resize phase rejected: "+phase)
           })
           check(root.resized.length===5 && root.received.length===5 && root.resized[0].x===-1200.5,"Right resize stream mixed with activation or lost coordinates")
+          shortcut.message({state:"ready",cornerResize:true,rightResize:true,resizeCursor:true})
+          check(shortcut.cursorReady,"Verified resize cursor support was unavailable")
+          ;[0,-1,1.5,4294967296,Infinity,"12"].forEach(function(serial) {
+            check(!shortcut.setResizeCursor(serial,"top-left"),"Malformed cursor serial accepted")
+          })
+          ;["left","unknown","top-left'}) end; error('injected",null].forEach(function(corner) {
+            check(!shortcut.setResizeCursor(10,corner),"Unvalidated corner entered Lua")
+          })
+          check(cursorProcess().starts===0,"Rejected cursor data launched a process")
+          ;["top-left","top-right","bottom-left","bottom-right"].forEach(function(corner,index) {
+            var serial=700+index
+            check(shortcut.setResizeCursor(serial,corner),"Accepted cursor corner was rejected")
+            var command=cursorProcess().command
+            check(command[0]==="hyprctl" && command[1]==="repl" && command[2].indexOf("serial="+serial)>=0 && command[2].indexOf("corner='"+corner+"'")>=0,"Resize confirmation used the wrong serial/corner or a shell")
+            cursorProcess().finish(0)
+            check(shortcut.setResizeCursor(serial,"") && cursorProcess().command[2].indexOf("corner=''")>=0,"Terminal resize did not decline its cursor")
+            cursorProcess().finish(0)
+          })
+          check(cursorProcess().starts===8,"Cursor updates launched per-move or duplicate processes")
+          check(shortcut.setResizeCursor(710,"top-left") && shortcut.setResizeCursor(711,"bottom-right"),"Busy cursor process lost its pending latest request")
+          check(shortcut.nativeEvent("window-stash-super-resize","711,release,1,2"),"Release fixture did not reach the cursor queue")
+          cursorProcess().finish(0)
+          check(cursorProcess().starts===9 && !shortcut.pendingCursor,"A queued confirmation ran after its physical release")
+          check(shortcut.setResizeCursor(712,"top-left"),"Policy cancellation fixture did not begin")
           enabled(true)
-          check(!shortcut.resizeWanted && !shortcut.cornerReady && !shortcut.rightReady,"Preset sizing retained resize support")
+          check(!shortcut.resizeWanted && !shortcut.cornerReady && !shortcut.rightReady && !shortcut.cursorReady,"Preset sizing retained resize support")
+          check(!shortcut.setResizeCursor(713,"bottom-left"),"Preset sizing confirmed an unaccepted gesture")
+          check(shortcut.setResizeCursor(712,""),"A policy change prevented cleanup of its prior cursor")
+          cursorProcess().finish(0)
+          check(cursorProcess().starts===11 && cursorProcess().command[2].indexOf("serial=712,corner=''")>=0,"The pending terminal cleanup was discarded")
+          cursorProcess().finish(0)
           root.phase=8;root.ticks=0
         } else if(root.phase===8 && root.ticks>=6) {
           check(process().starts===6,"Switching to click-only gestures did not recheck support")

@@ -5,6 +5,7 @@ Uses physical virtual-seat modifiers/buttons with the stock compositor resize
 binding active. Both isolation markers are required before any input is sent.
 """
 import copy
+import json
 from contextlib import contextmanager
 import os
 from pathlib import Path
@@ -63,6 +64,23 @@ def geometry(address):
     return {key: copy.deepcopy(value[key]) for key in ('workspace', 'at', 'size', 'floating')}
 
 
+def resize_cursor():
+    raw = h.call('repl', 'local s='+API+'.status();return \'{"active":\'..tostring(s.resizeCursorActive==true)'
+                 +'..\',"serial":\'..tostring(s.resizeCursorSerial or 0)..\',"shape":"\'..(s.resizeCursorShape or "")..\'"}\'')
+    value = json.loads(raw)
+    return json.loads(value) if isinstance(value, str) else value
+
+
+def cursor_cleared():
+    value = resize_cursor()
+    return not value['active'] and value['serial'] == 0 and value['shape'] == ''
+
+
+def cursor_matches(serial, shape):
+    value = resize_cursor()
+    return value['active'] and value['serial'] == serial and value['shape'] == shape
+
+
 def modifier():
     # A focused source receives the real Super key press, so cleanup must keep
     # its matching physical release while the resize starts a fresh input owner.
@@ -77,6 +95,8 @@ def resize(session, record, log, corner, dx, dy, *, expected=True,
     request = active(record)
     owner = native_owner() if request else None
     clicks = counts(log)
+    assert cursor_cleared(), 'A previous preview resize retained its native cursor'
+    expected_shape = 'nwse-resize' if corner in ('top-left', 'bottom-right') else 'nesw-resize'
     x, y = point(before, corner)
     session.move(x-1, y);session.move(x, y)
     held = modifier()
@@ -92,11 +112,22 @@ def resize(session, record, log, corner, dx, dy, *, expected=True,
                     assert not native_status(owner)['active'], 'Super+right resize retained its old input owner'
                 assert BridgeManager(h).native()['pendingButtons'] > 0, \
                     'Held Super+right press was missing from the native reload barrier'
+                cursor = wait(lambda: (value := resize_cursor()) and value['active']
+                              and value['serial'] > 0 and value['shape'] == expected_shape and value,
+                              'Accepted Super+right resize did not show its quadrant resize cursor')
+                cursor_serial = cursor['serial']
+            else:
+                assert cursor_cleared(), 'Locked/preset preview acquired a native resize cursor'
             steps = (1,) if jump else range(1, 9)
             for step in steps:
                 fraction = 1 if jump else step/8
                 session.move(x+dx*fraction, y+dy*fraction)
                 time.sleep(.025)
+                if expected:
+                    assert cursor_matches(cursor_serial, expected_shape), \
+                        'Super+right resize lost its cursor while moving beyond the original input mask'
+                else:
+                    assert cursor_cleared(), 'Locked/preset movement acquired a native resize cursor'
             if expected:
                 value = wait(lambda: (value := card(session, record)) and value['resizing']
                              and abs(value['width']-before['width']) > 4
@@ -107,8 +138,12 @@ def resize(session, record, log, corner, dx, dy, *, expected=True,
                 configure('presentation', 'dock')
                 wait(lambda: not session.surface()['floatingPreviews']['present'],
                      'Hiding a resizing preview did not end its visible gesture')
+                wait(cursor_cleared, 'Hiding a preview left its resize cursor active while the button was held')
             if modifier_first:
                 held.wait(timeout=4)
+                if expected and not cancel:
+                    assert cursor_matches(cursor_serial, expected_shape), \
+                        'Releasing Super before the resize button cleared its cursor too early'
             assert counts(log) == clicks, 'Super+right management press leaked into the source application'
         finally:
             session.pointer.button(False, 273)
@@ -117,6 +152,7 @@ def resize(session, record, log, corner, dx, dy, *, expected=True,
     wait(lambda: BridgeManager(h).native()['pendingButtons'] == 0
          and BridgeManager(h).native()['pendingKeys'] == 0,
          'Super+right release retained a stale physical input filter')
+    wait(cursor_cleared, 'Matching right-button release left a native resize cursor active')
     if cancel:
         configure('presentation', 'previews')
         wait(stopped, 'Hidden-preview cancellation resumed source input')
@@ -163,6 +199,7 @@ def main():
     assert manager.native()['fingerprint'] == manager.build(manager.commit())['fingerprint'], \
         'Super+right proof requires the current native build'
     h.eval('assert('+API+'.status().capabilities.superRightResize==true)')
+    h.eval('assert('+API+'.status().capabilities.resizeCursor==true)')
     h.dispatch('focus', monitor='HEADLESS-1')
     with tempfile.TemporaryDirectory(prefix='stash-super-right-') as temporary, NativeSession() as session, stock_resize_binding():
         try:
@@ -187,8 +224,9 @@ def main():
                        x=session.monitor['x']+40, y=session.monitor['y']+50, relative=False)
             witness_geometry = geometry(witness)
             saved = ledger(record)
-            wait(lambda: shell('status')['previewShortcut']['status'].get('rightResize'),
-                 'View-only previews did not prepare native Super+right support', timeout=15)
+            wait(lambda: (status := shell('status')['previewShortcut']['status'])
+                 and status.get('rightResize') and status.get('resizeCursor'),
+                 'View-only previews did not prepare native Super+right resize/cursor support', timeout=15)
 
             for corner, dx, dy, jump, modifier_first in (
                     ('bottom-right', 190, 18, True, False),
@@ -201,7 +239,7 @@ def main():
                 assert geometry(witness) == witness_geometry, \
                     'Super+right preview drag reached the underlying desktop resize binding'
                 assert stopped(), 'View-only Super+right resize unexpectedly entered application interaction'
-                print('PASS real Super+right', corner, 'jump', jump, 'modifier-first', modifier_first, flush=True)
+                print('PASS real Super+right and quadrant cursor', corner, 'jump', jump, 'modifier-first', modifier_first, flush=True)
 
             for setting, value, restore in (('floatingPreviewLock', 'locked', 'unlocked'),
                                              ('floatingPreviewSizing', 'preset', 'free')):
@@ -210,7 +248,7 @@ def main():
                 private(session, record, saved)
                 assert geometry(witness) == witness_geometry, 'Unavailable preview resize reached a public window'
                 configure(setting, restore)
-            print('PASS locked/preset previews reject modifier resizing without desktop fallthrough', flush=True)
+            print('PASS locked/preset previews reject modifier resizing/cursors without desktop fallthrough', flush=True)
 
             value = shaped(session, record)
             session.click(value['imageRect'], button=273)
@@ -221,6 +259,7 @@ def main():
             # The stock binding must remain functional away from any preview.
             h.dispatch('focus', window='address:'+witness)
             super_gesture(session, {'x':70, 'y':90, 'width':70, 'height':70}, dx=-55, dy=-35, button=273)
+            assert cursor_cleared(), 'Public floating-window resizing acquired the preview-owned cursor override'
             wait(lambda: h.client(witness)['size'] != witness_geometry['size'],
                  'Super+right resizing outside a preview stopped working')
             h.dispatch('window.resize', window='address:'+witness,

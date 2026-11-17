@@ -531,7 +531,7 @@ class PreviewCompatibilityTests(unittest.TestCase):
         root = Path(self.temporary.name)
         (root/'native').mkdir()
         version = root/'native/version.txt'
-        for expected in ('1.29.2', '1.29.3', '1.29.4', '1.29.5', '1.29.6', '1.29.7', '1.29.8', '1.29.9', '1.30.0', '1.31.0'):
+        for expected in ('1.29.2', '1.29.3', '1.29.4', '1.29.5', '1.29.6', '1.29.7', '1.29.8', '1.29.9', '1.30.0', '1.31.0', '1.31.1'):
             version.write_text(expected+'\n')
             with patch('preview.ROOT', root):
                 probe = InteractionBridge(FakeHypr()).interaction_probe
@@ -549,7 +549,8 @@ class PreviewCompatibilityTests(unittest.TestCase):
                               '1.29.8': ('1.29.1', '1.29.2', '1.29.3', '1.29.4', '1.29.5', '1.29.6', '1.29.7'),
                               '1.29.9': ('1.29.1', '1.29.2', '1.29.3', '1.29.4', '1.29.5', '1.29.6', '1.29.7', '1.29.8'),
                               '1.30.0': ('1.29.1', '1.29.2', '1.29.3', '1.29.4', '1.29.5', '1.29.6', '1.29.7', '1.29.8', '1.29.9'),
-                              '1.31.0': ('1.29.1', '1.29.2', '1.29.3', '1.29.4', '1.29.5', '1.29.6', '1.29.7', '1.29.8', '1.29.9', '1.30.0')}
+                              '1.31.0': ('1.29.1', '1.29.2', '1.29.3', '1.29.4', '1.29.5', '1.29.6', '1.29.7', '1.29.8', '1.29.9', '1.30.0'),
+                              '1.31.1': ('1.29.1', '1.29.2', '1.29.3', '1.29.4', '1.29.5', '1.29.6', '1.29.7', '1.29.8', '1.29.9', '1.30.0', '1.31.0')}
                 allowed = protocol == 1 and (loaded == expected or loaded in compatible.get(expected, ()))
                 self.assertEqual(result.returncode == 0, allowed, (expected, loaded, protocol, result.stderr))
 

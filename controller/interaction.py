@@ -166,10 +166,12 @@ class InteractionBridge(PreviewBridge):
                 + 'return info.capabilities and info.capabilities.interactiveResize==true or false') == 'true'
             right_resize = resize and supported == 'true' and self.hypr.call('repl', self.interaction_probe
                 + 'return info.capabilities and info.capabilities.superRightResize==true or false') == 'true'
+            resize_cursor = resize and supported == 'true' and self.hypr.call('repl', self.interaction_probe
+                + 'return info.capabilities and info.capabilities.resizeCursor==true or false') == 'true'
         if supported != 'true':
             raise RuntimeError(CORNER_RESIZE_REQUIRED if resize else SHORTCUT_REQUIRED)
         return dict(state='ready', cornerResize=True, interactiveResize=interactive_resize,
-                    rightResize=right_resize) if resize else dict(state='ready')
+                    rightResize=right_resize, resizeCursor=resize_cursor) if resize else dict(state='ready')
 
     def interaction_update(self, owner, source, target):
         with self.operation():

@@ -206,6 +206,7 @@ Item {
 
   readonly property bool previewCornerResizeReady:previewShortcut.cornerReady
   readonly property bool previewRightResizeReady:previewShortcut.rightReady
+  function previewResizeCursor(serial,corner) {return previewShortcut.setResizeCursor(serial,corner)}
   readonly property bool previewInteractiveResizeReady:previewShortcut.cornerReady && previewShortcut.status.interactiveResize===true
   readonly property var previewDropTargets: {
     if(stopping || bridgeReloadBusy || !lifecycleReady || !PreviewInteraction.enabled(snapshot.settings)) return []
