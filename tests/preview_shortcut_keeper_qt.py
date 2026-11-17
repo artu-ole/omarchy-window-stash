@@ -37,6 +37,7 @@ ShellRoot {
   property int phase:0
   property int ticks:0
   property var received:[]
+  property var resized:[]
   QtObject {
     id:fake
     property bool stopping:false
@@ -49,6 +50,7 @@ ShellRoot {
   StashPreviewShortcut {
     id:shortcut;stash:fake
     onGesture:function(serial,phase,x,y) {root.received=root.received.concat([{serial:serial,phase:phase,x:x,y:y}])}
+    onResizeGesture:function(serial,phase,x,y) {root.resized=root.resized.concat([{serial:serial,phase:phase,x:x,y:y}])}
   }
   function check(value,message) {if(!value) throw new Error(message)}
   function process() {return shortcut.children.find(function(item) {return item.objectName==="preview-shortcut-prepare"})}
@@ -75,6 +77,7 @@ ShellRoot {
             "1,unknown,1,2","1,press,NaN,2","1,press,1,Infinity","1,press,,2","1,press,1, ","1,press,1000001,2","1,press,1,2,3"]
           invalid.forEach(function(value) {check(!shortcut.nativeEvent("window-stash-super-click",value),"Malformed event accepted: "+value)})
           check(!shortcut.nativeEvent("custom","1,press,1,2"),"Unrelated event accepted")
+          check(!shortcut.nativeEvent("window-stash-super-resize","1,press,1,2") && !root.resized.length,"A click-only/preset policy accepted right resize")
           check(root.received.length===0,"Invalid events reached the cards")
           check(shortcut.nativeEvent("window-stash-super-click","4294967295,press,-1200.5,260.25"),"Valid negative-origin event rejected")
           check(shortcut.nativeEvent("window-stash-super-click","4294967295,release,-1200.5,260.25"),"Valid release rejected")
@@ -112,9 +115,18 @@ ShellRoot {
           shortcut.message({state:"ready"})
           check(!shortcut.cornerReady,"A stale click-only ready message claimed corner drag support")
           shortcut.message({state:"ready",cornerResize:true});process().finish(0)
-          check(shortcut.cornerReady,"Verified motion support did not enable corner dragging")
+          check(shortcut.cornerReady && !shortcut.rightReady,"Legacy corner support claimed right resize")
+          check(!shortcut.nativeEvent("window-stash-super-resize","1,press,1,2"),"An older bridge accepted a right resize event")
+          shortcut.message({state:"ready",cornerResize:true,rightResize:true})
+          check(shortcut.rightReady,"Verified right resize support did not become ready")
+          var invalid=["0,press,1,2","1,unknown,1,2","1,move,NaN,2","1,release,1,Infinity","1,cancel,1,2,3"]
+          invalid.forEach(function(value) {check(!shortcut.nativeEvent("window-stash-super-resize",value),"Malformed right event accepted")})
+          ;["press","move","drag-release","release","cancel"].forEach(function(phase) {
+            check(shortcut.nativeEvent("window-stash-super-resize","17,"+phase+",-1200.5,260.25"),"Right resize phase rejected: "+phase)
+          })
+          check(root.resized.length===5 && root.received.length===5 && root.resized[0].x===-1200.5,"Right resize stream mixed with activation or lost coordinates")
           enabled(true)
-          check(!shortcut.resizeWanted && !shortcut.cornerReady,"Preset sizing retained corner support")
+          check(!shortcut.resizeWanted && !shortcut.cornerReady && !shortcut.rightReady,"Preset sizing retained resize support")
           root.phase=8;root.ticks=0
         } else if(root.phase===8 && root.ticks>=6) {
           check(process().starts===6,"Switching to click-only gestures did not recheck support")
@@ -131,8 +143,8 @@ ShellRoot {
           root.phase=10;root.ticks=0
         } else if(root.phase===10 && root.ticks>=6) {
           check(process().starts===8,"A native upgrade did not recheck an already-ready shortcut")
-          shortcut.message({state:"ready",cornerResize:true,interactiveResize:true});process().finish(0)
-          check(shortcut.cornerReady && shortcut.status.interactiveResize,"Rechecked native upgrade lost interactive resizing support")
+          shortcut.message({state:"ready",cornerResize:true,interactiveResize:true,rightResize:true});process().finish(0)
+          check(shortcut.cornerReady && shortcut.rightReady && shortcut.status.interactiveResize,"Rechecked native upgrade lost interactive/right resizing support")
           fake.snapshot={settings:{presentation:"previews",floatingPreviewInteraction:"off",floatingPreviewLock:"locked"},windows:[{id:"one",phase:"stashed"}]}
           check(!shortcut.wanted,"Locked view-only previews prepared corner gestures")
           fake.stopping=true

@@ -58,6 +58,7 @@ ShellRoot {
     property int geometrySerial:0
     property int previewInteractionIntentEpoch:0
     property bool previewInteractiveResizeReady:true
+    property bool previewRightResizeReady:true
     property var previewInteractionRequest:null
     property var previewInteractionPendingRequest:null
     property bool previewInteractionStopping:false
@@ -204,6 +205,32 @@ ShellRoot {
           fake.acknowledge()
         } else if(root.phase===9) {
           check(one().record.id==="second" && fake.begun===6 && !fake.previewInteractionRequest,"Source replacement automatically acquired another window")
+          previews.groups=[{key:"window:first",windows:[root.first]}]
+          var disabled=Object.assign({},previews.config);disabled.floatingPreviewInteractionResize="off";previews.config=disabled
+        } else if(root.phase===10) {
+          frame()
+        } else if(root.phase===11) {
+          check(one().beginNativeInteraction(),"Modifier resize fixture could not enter interaction")
+          check(!one().canResize && one().details().resizeRects.every(function(handle) {return !handle.enabled}),"Handles-off policy exposed active resize handles")
+          root.initialWidth=one().width;root.initialHeight=one().height
+          var bounds=one().globalRectOf(one()),x=bounds.x+bounds.width*.75,y=bounds.y+bounds.height*.75
+          check(previews.handleResizeShortcut(101,"press",x,y),"Super+right resize required the optional handles setting")
+          check(one().resizing && one().resizeResumePending && !one().canResize,"Modifier gesture exposed handles or did not pause input")
+          check(previews.handleResizeShortcut(101,"move",x+70,y+12),"Modifier drag dropped its motion while waiting for release")
+          check(previews.handleResizeShortcut(101,"drag-release",x+70,y+12),"Early modifier release was rejected")
+          check(one().width===root.initialWidth && fake.previewInteractionStopping,"Modifier drag resized before native acknowledgement")
+          fake.acknowledge()
+        } else if(root.phase===12) {
+          check(one().resizeResumePending && !one().resizing && !one().geometryReady,"Modifier release did not retain fresh-frame resumption")
+          check(Math.abs(one().width-root.initialWidth-70)<1 && Math.abs(one().height-root.initialHeight-12)<1,"Modifier resize lost its buffered independent dimensions")
+          check(fake.begun===7,"Modifier resize reacquired input before source/frame readiness")
+          fake.ready()
+        } else if(root.phase===13) {
+          check(one().resizeResumePending && fake.begun===7,"Modifier resize resumed before the fresh matching frame")
+          frame()
+        } else if(root.phase===14) {
+          check(one().interactionActive && !one().resizeResumePending && fake.begun===8,"Modifier resize did not resume its exact interaction")
+          check(!one().canResize && !one().resizeModifierGesture && one().details().resizeRects.every(function(handle) {return !handle.enabled}),"Modifier resizing changed or exposed the handles-off preference")
           console.log("PREVIEW_INTERACTIVE_RESIZE_QT_PASS");Qt.quit()
         }
         root.phase++

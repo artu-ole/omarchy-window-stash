@@ -66,7 +66,7 @@ Item {
   readonly property bool expanded:!!expandedGroup && expandedRecords.length>1
   readonly property string shortcutViewStamp:JSON.stringify([active,captureAllowed,blocked,layout.page,expandedKey,
     config.presentation,config.scope,config.grouping,config.floatingPreviewInteraction,config.floatingPreviewSizing,
-    config.floatingPreviewLock,stash.lifecycleReady,stash.bridgeReloadBusy,stash.previewCornerResizeReady,screenName,monitor ? [monitor.x,monitor.y] : null])
+    config.floatingPreviewLock,stash.lifecycleReady,stash.bridgeReloadBusy,stash.previewCornerResizeReady,stash.previewRightResizeReady,screenName,monitor ? [monitor.x,monitor.y] : null])
   onShortcutViewStampChanged: {activationShortcut=null;finishResizeShortcut()}
   signal inputChanged()
   width:coordinateRoot.width;height:coordinateRoot.height
@@ -152,6 +152,28 @@ Item {
     if(!pending) return false
     var card=cardForKey(pending.key)
     if(card && card.resizing) card.endResizeGesture()
+    return true
+  }
+  function handleResizeShortcut(serial,phase,x,y) {
+    if(phase==="press") {
+      activationShortcut=null;finishResizeShortcut()
+      if(stash.previewRightResizeReady!==true) return false
+      var front=shortcutFrontAt(x,y),corner=front ? front.shortcutRightResizeCorner(x,y) : ""
+      if(!corner || !front.beginResizeGesture(corner,true,true)) return false
+      resizeShortcut={serial:serial,key:front.key,identity:front.shortcutIdentity(),corner:corner,x:x,y:y,right:true}
+      return true
+    }
+    var pending=resizeShortcut
+    if(!pending || !pending.right || pending.serial!==serial) return false
+    if(phase==="cancel") return finishResizeShortcut()
+    var card=cardForKey(pending.key)
+    if(stash.previewRightResizeReady!==true || !active || !visible || !captureAllowed || blocked || !card || !card.visible
+        || !card.resizeGestureAllowed || !card.resizing || card.shortcutIdentity()!==pending.identity) {
+      finishResizeShortcut();return false
+    }
+    if(phase!=="move" && phase!=="release" && phase!=="drag-release") return false
+    card.updateResizeGesture(x-pending.x,y-pending.y,pending.corner)
+    if(phase!=="move") finishResizeShortcut()
     return true
   }
   function handleActivationShortcut(serial,phase,x,y) {

@@ -55,6 +55,7 @@ ShellRoot {
     property var previewInteractionStatus:({state:"idle"})
     property bool lifecycleReady:true
     property bool previewCornerResizeReady:true
+    property bool previewRightResizeReady:true
     property string previewInteractionError:""
     property bool pointerKnown:false
     property point pointerPosition:Qt.point(0,0)
@@ -224,6 +225,37 @@ ShellRoot {
           check(!previews.handleActivationShortcut(serial,"drag-release",point.x-80,point.y-10),"Cancelled resize replayed a later release")
           setting("floatingPreviewLock","locked")
           check(!previews.handleActivationShortcut(++serial,"press",point.x,point.y),"Locked view-only preview accepted a corner drag")
+          setting("floatingPreviewLock","unlocked")
+        } else if(root.phase===11) {
+          var cover=one();cover.x=350;cover.y=260;cover.width=280;image(cover).available=true
+          var quad=[{x:.25,y:.25,dx:-25,dy:-55},{x:.75,y:.25,dx:45,dy:-15},
+                    {x:.25,y:.75,dx:-15,dy:35},{x:.75,y:.75,dx:40,dy:10}]
+          quad.forEach(function(test) {
+            var before={x:cover.x,y:cover.y,width:cover.width,height:cover.height},bounds=cover.globalRectOf(cover)
+            var x=bounds.x+bounds.width*test.x,y=bounds.y+bounds.height*test.y,id=++serial
+            check(previews.handleResizeShortcut(id,"press",x,y),"Right interior drag did not begin")
+            check(cover.resizing && cover.resizeFreeAspect,"Right drag was not a free-aspect resize")
+            check(!previews.handleResizeShortcut(id+1,"move",x+100,y+100) && cover.resizing,"Unrelated serial changed an owned resize")
+            check(previews.handleResizeShortcut(id,"move",x+test.dx,y+test.dy),"Right resize motion was rejected")
+            var expectedW=before.width+(test.x<.5 ? -test.dx : test.dx),expectedH=before.height+(test.y<.5 ? -test.dy : test.dy)
+            check(Math.abs(cover.width-expectedW)<1 && Math.abs(cover.height-expectedH)<1,"Right resize did not follow independent pointer axes")
+            var anchorX=before.x+(test.x<.5 ? before.width : 0),anchorY=before.y+(test.y<.5 ? before.height : 0)
+            check(Math.abs(cover.x+(test.x<.5 ? cover.width : 0)-anchorX)<1 && Math.abs(cover.y+(test.y<.5 ? cover.height : 0)-anchorY)<1,"Right resize moved its opposite anchor")
+            check(previews.handleResizeShortcut(id,"drag-release",x+test.dx,y+test.dy) && !cover.resizing,"Right resize did not finish")
+          })
+          var bounds=cover.globalRectOf(cover),x=bounds.x+bounds.width*.7,y=bounds.y+bounds.height*.7
+          fake.previewRightResizeReady=false
+          check(!previews.handleResizeShortcut(++serial,"press",x,y),"A legacy bridge accepted right resizing")
+          fake.previewRightResizeReady=true
+          setting("floatingPreviewSizing","preset")
+          check(!previews.handleResizeShortcut(++serial,"press",x,y),"Preset sizing accepted right resizing")
+          setting("floatingPreviewSizing","free");setting("floatingPreviewLock","locked")
+          check(!previews.handleResizeShortcut(++serial,"press",x,y),"Locked placement accepted right resizing")
+          setting("floatingPreviewLock","unlocked")
+          check(previews.handleResizeShortcut(++serial,"press",x,y),"Cancel fixture did not begin")
+          check(previews.handleResizeShortcut(serial,"cancel",x,y) && !cover.resizing && !previews.resizeShortcut,"Right cancellation retained an owned drag")
+          check(!previews.handleResizeShortcut(serial,"release",x,y),"Cancelled right resize replayed its release")
+          check(fake.begun===4 && !fake.restored,"Right resize activated or restored the application")
           console.log("PREVIEW_SUPER_CLICK_QT_PASS");Qt.quit()
         }
         root.phase++

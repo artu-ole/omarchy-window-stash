@@ -14,6 +14,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 PRELUDE = r'''
 #include <algorithm>
+#include <array>
 #include <cassert>
 #include <cmath>
 #include <cstdint>
@@ -49,6 +50,23 @@ struct CLayerSurface : View {
  static SP<CLayerSurface> fromView(SP<View> view) { return std::dynamic_pointer_cast<CLayerSurface>(view); }
 };
 }
+using PHLLS = SP<Desktop::View::CLayerSurface>;
+struct Monitor { std::array<std::vector<int>,4> m_layerSurfaceLayers; };
+namespace Desktop {
+struct ViewHitTester {
+ static SP<CWLSurfaceResource> popup;
+ static std::array<SP<CWLSurfaceResource>,4> surfaces;
+ SP<CWLSurfaceResource> layerPopupSurfaceAt(const Vector2D&,SP<Monitor>,Vector2D*,PHLLS*) const {return popup;}
+ SP<CWLSurfaceResource> layerSurfaceAt(const Vector2D&,std::vector<int>* layers,Vector2D*,PHLLS*) const {
+  return layers->empty() ? nullptr : surfaces[layers->front()];
+ }
+};
+SP<CWLSurfaceResource> ViewHitTester::popup;
+std::array<SP<CWLSurfaceResource>,4> ViewHitTester::surfaces;
+struct ViewState { ViewHitTester hitTest() const {return {};}};
+auto state=std::make_unique<ViewState>();
+auto& viewState() {return state;}
+}
 struct Input {
  bool constrained = false;
  std::vector<int> m_exclusiveLSes;
@@ -77,7 +95,7 @@ auto g_pEventManager = std::make_unique<EventManager>();
 struct PressedKey { std::string keyName; };
 struct KeybindManager { std::vector<PressedKey> m_pressedKeys; };
 auto g_pKeybindManager = std::make_unique<KeybindManager>();
-struct Interaction { std::set<uint32_t> buttons; std::string owner="source"; uint64_t motionEvents=0; };
+struct Interaction { WP<Monitor> monitor; std::set<uint32_t> buttons; std::string owner="source"; uint64_t motionEvents=0; };
 std::optional<Interaction> interaction;
 std::set<uint32_t> releasedButtons;
 std::set<uint32_t> managementButtons;
@@ -105,7 +123,10 @@ int main() {
  CWLSurface::current = wrapper; g_pSeatManager->m_state.pointerFocus = source;
  auto press = [] { Event::SCallbackInfo info; bool result = superClickButton({272,1},info); assert(result == info.cancelled); return result; };
  auto release = [] { Event::SCallbackInfo info; bool result = superClickButton({272,0},info); assert(result == info.cancelled); return result; };
+ auto resizePress = [] {Event::SCallbackInfo info;bool result=superClickButton({273,1},info);assert(result==info.cancelled);return result;};
+ auto resizeRelease = [] {Event::SCallbackInfo info;bool result=superClickButton({273,0},info);assert(result==info.cancelled);return result;};
  auto lastPhase = [] { auto& event = g_pEventManager->events.back(); assert(event.name == "window-stash-super-click"); return event.payload.substr(event.payload.find(',')+1).substr(0,event.payload.substr(event.payload.find(',')+1).find(',')); };
+ auto resizePhase = [] {auto& event=g_pEventManager->events.back();assert(event.name=="window-stash-super-resize");return event.payload.substr(event.payload.find(',')+1).substr(0,event.payload.substr(event.payload.find(',')+1).find(','));};
  assert(superClickSurface() == source);
  assert(press() && superClickGesture && superClickGesture->serial == 1 && lastPhase() == "press");
  g_pInputManager->modifiers = 0; // Super may be released before the mouse.
@@ -220,6 +241,36 @@ int main() {
  assert(press()); g_pEventManager->onPost = [] { superClickGesture.reset(); };
  assert(release() && !superClickGesture && lastPhase() == "release");
  g_pEventManager->onPost = {};
+ // Right-button management has its own event stream and owns exactly its
+ // physical pair. Releasing Super or an unrelated button never replays it.
+ assert(resizePress() && superClickGesture->button==273 && resizePhase()=="press");
+ assert(pointerReleasePending());g_pInputManager->modifiers=0;
+ superClickMotion({390,250},true);assert(resizePhase()=="move");
+ assert(!release() && superClickGesture && superClickGesture->button==273);
+ assert(resizeRelease() && resizePhase()=="drag-release" && !pointerReleasePending());
+ assert(!resizeRelease());g_pInputManager->modifiers=64;
+ assert(resizePress());assert(!press() && superClickGesture->cancelled);
+ assert(!release() && superClickGesture);assert(resizeRelease() && resizePhase()=="cancel");
+ assert(resizePress());auto resizeCount=g_pEventManager->events.size();assert(resizePress());
+ assert(g_pEventManager->events.size()==resizeCount && resizeRelease() && resizePhase()=="cancel");
+ assert(resizePress());reloadPending=true;
+ assert(resizeRelease() && resizePhase()=="cancel");reloadPending=false;
+ // Input routing normally focuses the hidden source, not the Qt root. Only
+ // a physical top/overlay hit at the active image may resolve that mismatch.
+ auto monitor=std::make_shared<Monitor>();monitor->m_layerSurfaceLayers[3]={3};monitor->m_layerSurfaceLayers[2]={2};
+ interaction.emplace();interaction->monitor=monitor;activeContentHit=true;
+ g_pSeatManager->m_state.pointerFocus=alternate;
+ assert(!resizePress());
+ Desktop::ViewHitTester::surfaces[2]=source;
+ assert(resizePress() && interaction && resizePhase()=="press");
+ superClickMotion({400,260},true);assert(resizePhase()=="move");
+ assert(resizeRelease() && resizePhase()=="drag-release" && interaction);
+ interaction->buttons.insert(272);assert(!resizePress());interaction->buttons.clear();
+ Desktop::ViewHitTester::surfaces[3]=alternate;assert(!resizePress());
+ Desktop::ViewHitTester::surfaces[3].reset();Desktop::ViewHitTester::popup=alternate;assert(!resizePress());
+ Desktop::ViewHitTester::popup.reset();interaction->monitor.reset();assert(!resizePress());
+ interaction->monitor=monitor;activeContentHit=false;assert(!resizePress());
+ interaction.reset();Desktop::ViewHitTester::surfaces[2].reset();g_pSeatManager->m_state.pointerFocus=source;
  // Qt owns excluded management buttons across the asynchronous source-input
  // stop. Motion entering the old image must not steal that implicit grab.
  g_pInputManager->modifiers=0;interaction.emplace();activeManagementHit=true;
@@ -259,7 +310,7 @@ class SuperClickNativeTests(unittest.TestCase):
         state = '\nstd::optional<SuperClickGesture> superClickGesture;\nuint32_t superClickSerial = 0;\n'
         functions = ''.join(production_function(result, name)+'\n' for result, name in (
             ('bool', 'pointerReleasePending'), ('bool', 'superClickBlocked'), ('bool', 'superClickSurfaceValid'),
-            ('SP<CWLSurfaceResource>', 'superClickSurface'), ('void', 'emitSuperClick'),
+            ('SP<CWLSurfaceResource>', 'superClickSurface'), ('SP<CWLSurfaceResource>', 'superResizeSurface'), ('void', 'emitSuperClick'),
             ('void', 'cancelSuperClick'), ('void', 'superClickMotion'), ('bool', 'superClickButton'),
             ('bool', 'managementButton'), ('void', 'mouseMove')))
         with tempfile.TemporaryDirectory(prefix='stash-super-click-native-') as temporary:
@@ -285,7 +336,7 @@ class SuperClickNativeTests(unittest.TestCase):
         prelude = prelude.replace('void endInteraction(const std::string&) {interaction.reset();}', 'void endInteraction(const std::string&,bool refocus=true);\nbool changingKeyboardFocus=false;int keyboardRestores=0;\nvoid dismissPopups(const Identity&) {}\nvoid clearConstrainedFullscreen(const std::string&) {}\nvoid rememberEnd(const std::string&,const std::string&,const std::string&,Interaction*) {}\nvoid restoreKeyboard(Interaction&,bool) {++keyboardRestores;}')
         functions = ''.join(production_function(result, name)+'\n' for result, name in (
             ('bool', 'pointerReleasePending'), ('bool', 'superClickBlocked'), ('bool', 'superClickSurfaceValid'),
-            ('SP<CWLSurfaceResource>', 'superClickSurface'), ('void', 'emitSuperClick'),
+            ('SP<CWLSurfaceResource>', 'superClickSurface'), ('SP<CWLSurfaceResource>', 'superResizeSurface'), ('void', 'emitSuperClick'),
             ('void', 'cancelSuperClick'), ('void', 'superClickMotion'), ('bool', 'superClickButton'),
             ('bool', 'managementButton'), ('void', 'mouseMove'), ('void', 'endInteraction')))
         caller = r"""
@@ -301,16 +352,26 @@ int main() {
  assert(!interaction && !endingInteraction && !changingKeyboardFocus && keyboardRestores==1);
  assert(g_pInputManager->refocusCalls==0 && superClickGesture && !superClickGesture->cancelled);
  Event::SCallbackInfo release;assert(superClickButton({272,0},release));
+ // The right-button shortcut starts inside active application content. Its
+ // acknowledged source-input stop must keep the physical resize stream alive.
+ interaction.emplace();activeContentHit=true;Event::SCallbackInfo rightPress;
+ assert(superClickButton({273,1},rightPress) && superClickGesture->button==273);
+ endInteraction("preview-resize",true);
+ assert(g_pInputManager->refocusCalls==0 && keyboardRestores==2 && superClickGesture && !superClickGesture->cancelled);
+ Event::SCallbackInfo rightMove;mouseMove({360,260},rightMove);
+ assert(superClickGesture && !superClickGesture->cancelled && !rightMove.cancelled && routedMotion==0);
+ Event::SCallbackInfo rightRelease;assert(superClickButton({273,0},rightRelease));
+ assert(!pointerReleasePending());activeContentHit=false;
  g_pInputManager->modifiers=0;interaction.emplace();activeManagementHit=true;
  Event::SCallbackInfo management;assert(managementButton({272,1},management));
  endInteraction("preview-resize",true);
- assert(g_pInputManager->refocusCalls==0 && keyboardRestores==2 && managementButtons.size()==1);
+ assert(g_pInputManager->refocusCalls==0 && keyboardRestores==3 && managementButtons.size()==1);
  assert(g_pSeatManager->m_state.pointerFocus.lock()==source);
  activeContentHit=true;Event::SCallbackInfo move;mouseMove({340,240},move);
  assert(!move.cancelled && routedMotion==0);
  assert(managementButton({272,0},management) && !pointerReleasePending());
  interaction.emplace();endInteraction("stopped",true);
- assert(g_pInputManager->refocusCalls==1 && keyboardRestores==3);
+ assert(g_pInputManager->refocusCalls==1 && keyboardRestores==4);
  layer->root.reset();wrapper->owner.reset();CWLSurface::current.reset();
 }
 """

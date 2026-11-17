@@ -6,6 +6,7 @@
 #include <hyprland/src/desktop/state/WindowState.hpp>
 #include <hyprland/src/desktop/state/FocusState.hpp>
 #include <hyprland/src/desktop/state/GlobalWindowController.hpp>
+#include <hyprland/src/desktop/state/ViewState.hpp>
 #include <hyprland/src/desktop/view/Window.hpp>
 #include <hyprland/src/desktop/view/LayerSurface.hpp>
 #include <hyprland/src/desktop/view/WLSurface.hpp>
@@ -229,6 +230,7 @@ struct SuperClickGesture {
     double maximumDisplacement = 0;
     bool cancelled = false;
     bool clickCancelled = false;
+    uint32_t button = 272;
 };
 std::optional<SuperClickGesture> superClickGesture;
 uint32_t superClickSerial = 0;
@@ -1525,9 +1527,41 @@ SP<CWLSurfaceResource> superClickSurface() {
     return superClickSurfaceValid(surface) ? surface : nullptr;
 }
 
+SP<CWLSurfaceResource> superResizeSurface() {
+    // Unlike activation, an explicit management chord may start inside the
+    // currently interactive image. The application still must have no implicit
+    // grab or held input; frontend acknowledgement owns the actual pause.
+    if (superClickBlocked(true))
+        return nullptr;
+    const auto focus = g_pSeatManager->m_state.pointerFocus.lock();
+    if (superClickSurfaceValid(focus))
+        return focus;
+    const auto position = g_pInputManager->getMouseCoordsInternal();
+    if (!contentHit(position) || !validateInteraction())
+        return nullptr;
+    const auto monitor = interaction->monitor.lock();
+    if (!monitor)
+        return nullptr;
+    // Application input redirects seat focus to a hidden source. Resolve the
+    // physical layer under the cursor again rather than trusting its rectangle
+    // or selecting a preview behind another layer/popup.
+    Vector2D local;
+    PHLLS layer;
+    const auto hit = Desktop::viewState()->hitTest();
+    if (hit.layerPopupSurfaceAt(position, monitor, &local, &layer))
+        return nullptr;
+    for (int level : {3, 2}) {
+        const auto surface = hit.layerSurfaceAt(position, &monitor->m_layerSurfaceLayers[level], &local, &layer);
+        if (surface)
+            return superClickSurfaceValid(surface) ? surface : nullptr;
+    }
+    return nullptr;
+}
+
 void emitSuperClick(const SuperClickGesture& gesture, const std::string& phase, const Vector2D& position) {
     if (g_pEventManager)
-        g_pEventManager->postEvent({"window-stash-super-click", std::to_string(gesture.serial) + "," + phase + ","
+        g_pEventManager->postEvent({gesture.button == 273 ? "window-stash-super-resize" : "window-stash-super-click",
+            std::to_string(gesture.serial) + "," + phase + ","
             + std::to_string(position.x) + "," + std::to_string(position.y)});
 }
 
@@ -1559,7 +1593,7 @@ void superClickMotion(const Vector2D& position, bool report = false) {
 }
 
 bool superClickButton(const IPointer::SButtonEvent& event, Event::SCallbackInfo& info) {
-    if (event.button != 272) {
+    if ((event.button != 272 && event.button != 273) || (superClickGesture && event.button != superClickGesture->button)) {
         if (event.state == WL_POINTER_BUTTON_STATE_PRESSED)
             cancelSuperClick();
         return false;
@@ -1586,12 +1620,13 @@ bool superClickButton(const IPointer::SButtonEvent& event, Event::SCallbackInfo&
     // do not receive reliable keyboard-modifier updates through Qt.
     if ((g_pInputManager->getModsFromAllKBs() & 77U) != 64U)
         return false;
-    const auto surface = superClickSurface();
+    const auto surface = event.button == 273 ? superResizeSurface() : superClickSurface();
     if (!surface)
         return false;
     if (++superClickSerial == 0)
         ++superClickSerial;
     superClickGesture = SuperClickGesture{superClickSerial, surface, position};
+    superClickGesture->button = event.button;
     info.cancelled = true;
     emitSuperClick(*superClickGesture, "press", position);
     return true;
@@ -2476,6 +2511,7 @@ int status(lua_State* state) {
     booleanField(state, "sourceGeometry", true);
     booleanField(state, "superClickActivation", true);
     booleanField(state, "superCornerResize", true);
+    booleanField(state, "superRightResize", true);
     booleanField(state, "interactiveResize", true);
     field(state, "fullscreenError", fullscreenError);
     field(state, "fullscreenProtocol", 1);

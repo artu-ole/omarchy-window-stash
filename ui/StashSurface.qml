@@ -103,6 +103,12 @@ PanelWindow {
     }
     return floatingPreviews.handleActivationShortcut(serial,phase,globalX,globalY)
   }
+  function handlePreviewResizeShortcut(serial,phase,globalX,globalY) {
+    if(!previewMode || dialogOpen || contextMenuOpen) {
+      floatingPreviews.finishResizeShortcut();return false
+    }
+    return floatingPreviews.handleResizeShortcut(serial,phase,globalX,globalY)
+  }
   function canResetPreviewProportions(group) {
     if(config.presentation!=="previews" || config.floatingPreviewSizing==="preset" || config.floatingPreviewLock==="locked"
         || !group || !group.windows || !group.windows.length) return false

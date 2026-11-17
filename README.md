@@ -66,6 +66,7 @@ service remains loaded after an update, run `omarchy restart shell` once.
 | Right-click | Window/app menu, Settings, recovery and Close all. During interaction, use **Manage**. |
 | Middle-click / title × | Close represented stashed windows; title × requires titles enabled. Interactive content receives application input. |
 | Drag | Move floating items or an unlocked static dock. Preview sides change proportions; corners scale proportionally; Super+corners reshape freely. |
+| Super+right drag preview | Resize freely from anywhere on the preview, using the starting quadrant as the dragged corner. |
 | Scroll / arrows / Enter | Scroll overflowing collections; navigate and select in choosers, unfolded docks and preview groups. |
 | Escape / outside click | Dismiss menus and expanded views. During interaction, plain Escape reaches the app. |
 
@@ -138,6 +139,8 @@ controls transitions and stack following; hover delays and coasting are independ
 
 Previews start borderless and untitled. Sides reshape and reflow the hidden app;
 ordinary corners preserve proportions, Super+corners change both dimensions.
+Super+right drag anywhere on the preview also resizes freely, keeping the opposite
+corner fixed. It works during interaction even with resize handles hidden.
 Original restoration geometry stays intact. Position, size and proportions persist
 per monitor, separately from icon positions. Right-click **Reset preview proportions**
 to restore the original ratio. Locked placement or preset sizing disables resizing.

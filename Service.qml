@@ -205,12 +205,16 @@ Item {
   function resetPointerHold() { root.pressedPointerButtons={}; clickObserver.resetHeld() }
 
   readonly property bool previewCornerResizeReady:previewShortcut.cornerReady
+  readonly property bool previewRightResizeReady:previewShortcut.rightReady
   readonly property bool previewInteractiveResizeReady:previewShortcut.cornerReady && previewShortcut.status.interactiveResize===true
   StashPreviewShortcut {
     id:previewShortcut
     stash:root
     onGesture:function(serial,phase,x,y) {
       root.surfaces.forEach(function(surface) {surface.handlePreviewShortcut(serial,phase,x,y)})
+    }
+    onResizeGesture:function(serial,phase,x,y) {
+      root.surfaces.forEach(function(surface) {surface.handlePreviewResizeShortcut(serial,phase,x,y)})
     }
   }
 

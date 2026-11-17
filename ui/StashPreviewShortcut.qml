@@ -19,8 +19,10 @@ Item {
   property bool attempted:false
   property var status:({state:"idle"})
   readonly property bool cornerReady:resizeWanted && status.state==="ready" && status.cornerResize===true
+  readonly property bool rightReady:resizeWanted && status.state==="ready" && status.rightResize===true
   property string error:""
   signal gesture(real serial,string phase,real x,real y)
+  signal resizeGesture(real serial,string phase,real x,real y)
 
   readonly property string preparePolicy:JSON.stringify([wanted,resizeWanted])
   onPreparePolicyChanged: {
@@ -47,14 +49,16 @@ Item {
     error=value.state==="unavailable" ? String(value.error || "Super+left click is unavailable") : ""
   }
   function nativeEvent(name,data) {
-    if(name!=="window-stash-super-click" || !wanted) return false
+    var resize=name==="window-stash-super-resize"
+    if((name!=="window-stash-super-click" && !resize) || !wanted || (resize && !rightReady)) return false
     var parts=String(data || "").split(",")
     if(parts.length!==4 || !/^\d+$/.test(parts[0]) || ["press","move","release","drag-release","cancel"].indexOf(parts[1])<0
         || !parts[2].trim() || !parts[3].trim()) return false
     var serial=Number(parts[0]),x=Number(parts[2]),y=Number(parts[3])
     if(!Number.isInteger(serial) || serial<=0 || serial>4294967295 || !Number.isFinite(x) || !Number.isFinite(y)
         || Math.abs(x)>1000000 || Math.abs(y)>1000000) return false
-    gesture(serial,parts[1],x,y)
+    if(resize) resizeGesture(serial,parts[1],x,y)
+    else gesture(serial,parts[1],x,y)
     return true
   }
   Timer {id:prepareDelay;interval:100;onTriggered:shortcut.beginPrepare()}

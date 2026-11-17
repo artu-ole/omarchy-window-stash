@@ -26,6 +26,7 @@ Item {
   property bool moving:false
   property bool resizing:false
   property bool resizeFreeAspect:false
+  property bool resizeModifierGesture:false
   property string resizeGestureCorner:""
   property var resizeResume:null
   property var resizeBufferedDelta:null
@@ -90,6 +91,9 @@ Item {
   readonly property bool resizeAvailable:interactive && resizable && config.floatingPreviewSizing!=="preset" && config.floatingPreviewLock!=="locked" && !retiring
   readonly property bool canResize:resizeAvailable && (!interactionBusy || (resizeDuringInteraction
     && ((interactionActive && stash.previewInteractiveResizeReady===true) || (resizeResumePending && interactionOwned))))
+  readonly property bool canShortcutResize:resizeAvailable && (!interactionBusy
+    || ((interactionActive && stash.previewInteractiveResizeReady===true) || (resizeResumePending && interactionOwned)))
+  readonly property bool resizeGestureAllowed:canResize || (resizeModifierGesture && canShortcutResize)
   readonly property Region inputRegion:Region { item:card; onChanged:card.inputChanged() }
   readonly property bool controlsOutside:(interactionBusy || resizeResumePending) && !!interactionBar.placement
   readonly property Region managementRegion:Region { item:interactionBar; onChanged:card.inputChanged() }
@@ -164,7 +168,8 @@ Item {
   }
   onInteractionClipRectChanged:invalidateInteractionGeometry()
   onCanMoveChanged:if (!canMove && (held || moving)) cancelInteraction()
-  onCanResizeChanged: {interactionGeometry.restart();if (!canResize && resizing) cancelInteraction()}
+  onCanResizeChanged:interactionGeometry.restart()
+  onResizeGestureAllowedChanged:if (!resizeGestureAllowed && resizing) cancelInteraction()
   Behavior on presence { NumberAnimation { duration:card.retiring ? Motion.exit(card.animations,card.animationSpeed) : Motion.enter(card.animations,card.animationSpeed);easing.type:Easing.OutCubic } }
   function cancelInteraction() {
     pointer.suppressed=true
@@ -175,10 +180,11 @@ Item {
   function interactionIntentEpoch() {return Number(stash.previewInteractionIntentEpoch) || 0}
   function resizeResumeValid() {
     if(!resizeResume || !interactionEnabled || !lifecycleAvailable || !visible || !captureAllowed || !interactive || retiring
-        || !resizeAvailable || !resizeDuringInteraction || !record || record.previewFolded===true || group.windows.length!==1
+        || !resizeAvailable || (!resizeDuringInteraction && !resizeResume.shortcut) || !record || record.previewFolded===true || group.windows.length!==1
         || record.id!==resizeResume.id || shortcutIdentity()!==resizeResume.identity || key!==resizeResume.key
         || resizePolicy!==resizeResume.policy || interactionIntentEpoch()!==resizeResume.epoch
         || stash.previewInteractionError || stash.bridgeReloadBusy || stash.stopping || stash.previewInteractiveResizeReady!==true
+        || (resizeResume.shortcut && stash.previewRightResizeReady!==true)
         || stash.previewInteractionPendingRequest) return false
     var request=stash.previewInteractionRequest
     return !request || (request.id===resizeResume.id && request.monitor===screenName && request.viewKey===resizeResume.key)
@@ -189,7 +195,7 @@ Item {
     var aborted=waiting && resizing
     // Disable the gesture before dropping its exception to canResize. That
     // binding can synchronously run cancellation while input is still owned.
-    if(aborted) {resizing=false;resizeFreeAspect=false;resizeGestureCorner=""}
+    if(aborted) {resizing=false;resizeFreeAspect=false;resizeModifierGesture=false;resizeGestureCorner=""}
     resizeResume=null;resizeResumeDeadline.stop();resizeBufferedDelta=null;resizePhysicalReleased=false
     if(aborted) resizeCanceled()
   }
@@ -209,20 +215,21 @@ Item {
     resizeResume=null;resizeResumeDeadline.stop();resizePhysicalReleased=false
     beginNativeInteraction()
   }
-  function beginResizeGesture(corner,freeAspect) {
-    if(!canResize || resizing || resizeResumePending || held || moving || !visible || !captureAllowed
+  function beginResizeGesture(corner,freeAspect,modifierGesture) {
+    if(!(modifierGesture ? canShortcutResize : canResize) || resizing || resizeResumePending || held || moving || !visible || !captureAllowed
         || ["left","right","top","bottom","top-left","top-right","bottom-left","bottom-right"].indexOf(corner)<0) return false
     var resume=interactionActive && interactionOwned
     var epoch=typeof stash.beginPreviewResize==="function" ? stash.beginPreviewResize() : interactionIntentEpoch()
     resizeBufferedDelta=null;resizePhysicalReleased=false
-    if(resume) resizeResume={id:record.id,identity:shortcutIdentity(),key:key,policy:resizePolicy,epoch:epoch}
+    if(resume) resizeResume={id:record.id,identity:shortcutIdentity(),key:key,policy:resizePolicy,epoch:epoch,shortcut:!!modifierGesture}
+    resizeModifierGesture=!!modifierGesture
     resizeFreeAspect=!!freeAspect && corner.indexOf("-")>=0
     resizeGestureCorner=corner;resizing=true;resizePressed(corner)
     if(resume) endNativeInteraction("preview-resize")
     return resizing
   }
   function updateResizeGesture(dx,dy,corner) {
-    if(!resizing || !canResize || corner!==resizeGestureCorner || !Number.isFinite(dx) || !Number.isFinite(dy)) return false
+    if(!resizing || !resizeGestureAllowed || corner!==resizeGestureCorner || !Number.isFinite(dx) || !Number.isFinite(dy)) return false
     if(resizeResumePending) {
       resizeBufferedDelta={dx:dx,dy:dy}
       flushResizeTransaction()
@@ -243,7 +250,7 @@ Item {
     var active=resizing
     resizing=false
     if(active) resizeReleased()
-    resizeFreeAspect=false;resizeGestureCorner=""
+    resizeFreeAspect=false;resizeModifierGesture=false;resizeGestureCorner=""
     resizeTransactionDelay.restart()
   }
   function rectOf(item) {var p=item.mapToItem(coordinateRoot,0,0);return {x:p.x,y:p.y,width:item.width,height:item.height}}
@@ -324,6 +331,13 @@ Item {
       if(handle && handle.enabled && Geometry.contains(globalRectOf(handle),x,y)) return handle.corner
     }
     return ""
+  }
+  function shortcutRightResizeCorner(x,y) {
+    if(!canShortcutResize || !visible || !captureAllowed || held || moving || resizing || resizeResumePending
+        || (unfolding && presence<.999) || !shortcutSurfaceHit(x,y) || !thumbnail.hasContent || !thumbnail.eligible) return ""
+    if(shortcutControlHit(x,y) || (closeButton.visible && Geometry.contains(globalRectOf(closeButton),x,y))) return ""
+    var bounds=globalRectOf(card)
+    return (y<bounds.y+bounds.height/2 ? "top" : "bottom")+"-"+(x<bounds.x+bounds.width/2 ? "left" : "right")
   }
   function shortcutIdentity() {
     return JSON.stringify({key:key,tile:expandedTile,windows:group.windows.map(function(window) {
