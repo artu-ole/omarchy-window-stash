@@ -1605,7 +1605,8 @@ void cancelSourceDrag(const std::string& id) {
 
 bool dragTargetAvailable(const DragTarget& target) {
     const auto monitor = target.monitor.lock();
-    return target.eligible && target.identity && validDragIdentity(*target.identity)
+    const auto window = target.identity ? target.identity->window.lock() : nullptr;
+    return target.eligible && target.identity && window && !window->m_isX11 && validDragIdentity(*target.identity)
         && monitor && State::monitorState()->contains(monitor) && monitor->m_dpmsStatus
         && sourceGeometryDetails(*target.identity).ready;
 }

@@ -140,7 +140,7 @@ int main(){
  auto occlusion=std::make_shared<CWLSurfaceResource>();Desktop::HitTester::foreground=occlusion;
  assert(!dragHitAt({480,244}).destination);Desktop::HitTester::foreground=preview;
  Desktop::HitTester::popup=occlusion;assert(!dragHitAt({480,244}).destination);Desktop::HitTester::popup.reset();
- for(int condition=0;condition<7;++condition){
+ for(int condition=0;condition<8;++condition){
   if(condition==0)window->m_ruleApplicator->noShare=true;
   if(condition==1)window->ready=false;
   if(condition==2)window->constrained=true;
@@ -148,9 +148,11 @@ int main(){
   if(condition==4)window->m_workspace->m_name="public";
   if(condition==5)window->m_stableID++;
   if(condition==6)window->m_ruleApplicator->tagged=false;
+  if(condition==7)window->m_isX11=true;
   assert(!dragHitAt({480,244}).destination);
   window->m_ruleApplicator->noShare=false;window->ready=true;window->constrained=false;monitor->m_dpmsStatus=true;
   window->m_workspace->m_name=WORKSPACE;window->m_stableID=identity.stable;window->m_ruleApplicator->tagged=true;
+  window->m_isX11=false;
  }
  // Signed output coordinates and XDG client origins keep the same transform.
  auto negative=target;negative.bounds={-1410,-510,420,270};negative.rect={-1400,-500,400,240};

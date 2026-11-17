@@ -106,6 +106,12 @@ class DropValidationTests(unittest.TestCase):
         self.sync()
         self.assertEqual(self.sync(value)['count'],0)
         self.assertFalse(self.bridge.targets[0]['eligible'])
+    def test_xwayland_destination_is_a_blocker_until_its_protocol_path_is_supported(self):
+        self.sync()
+        self.stash.clients[0]['xwayland']=True
+        self.assertEqual(self.sync()['count'],0)
+        self.assertFalse(self.bridge.targets[0]['eligible'])
+        self.assertNotIn('window',self.bridge.targets[0])
     def test_initially_disabled_stale_or_blocked_scenes_never_load_native_code(self):
         for kind in ('mode','interaction','display','stale','blocker'):
             with self.subTest(kind=kind):

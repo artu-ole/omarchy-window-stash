@@ -108,6 +108,7 @@ class DragKeeper:
         records = list(self.stash.state['windows'])
         wanted = [target['id'] for target in targets if target['eligible']]
         sources = {source['id']: source for source in preview_records(records, clients, wanted)}
+        xwayland = {client.get('address') for client in clients if client.get('xwayland') is True}
         saved = {record['id']: record for record in records}
         result = []
         for target in targets:
@@ -117,6 +118,8 @@ class DragKeeper:
                                (target['bounds'], target['rect'], *target['excludeRects']))):
                 continue
             source = sources.get(target['id'])
+            if source and source['address'] in xwayland:
+                source = None
             if source and settings['scope'] == 'workspace':
                 record = saved.get(target['id'], {})
                 active = monitor.get('activeWorkspace', {})

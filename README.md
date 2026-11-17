@@ -194,6 +194,7 @@ previews. Enter interaction on a preview source; destinations accept drops witho
 activating input. Expand grouped previews to choose a window. Drops briefly refresh
 snapshots before restoring the saved update policy. Verified with native Wayland
 Flea and Brave; applications decide which files and drop actions they accept.
+Restore XWayland windows to receive file drops.
 
 **Stop**, the exit shortcut or an outside click ends interaction; pointer leave
 does not. Use **Stop** or **Manage** before moving. Optional interactive resize
