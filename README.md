@@ -62,10 +62,11 @@ service remains loaded after an update, run `omarchy restart shell` once.
 |---|---|
 | Super+D | Minimize the focused window; over a floating preview, fold it into an icon. |
 | Super+Z / Super+Alt+Z | Restore newest / oldest eligible window. Folded previews unfold first. |
-| Click | Restore a window; groups/stacks expand for selection. Preview interaction can optionally use first-click activation. |
+| Click | Restore a window or expand a group/stack. Floating previews follow their click and interaction settings. |
 | Right-click | Window/app menu, Settings, recovery and Close all. During interaction, use **Manage**. |
 | Middle-click / title × | Close represented stashed windows; title × requires titles enabled. Interactive content receives application input. |
 | Drag | Move floating items or an unlocked static dock. Preview sides change proportions; corners scale proportionally; Super+corners reshape freely. |
+| Super+left drag preview | Move an unlocked preview in Manual or Always mode. A stationary Super+left click activates a Manual preview. |
 | Super+right drag preview | Resize freely from anywhere on the preview, using the starting quadrant as the dragged corner. |
 | Scroll / arrows / Enter | Scroll overflowing collections; navigate and select in choosers, unfolded docks and preview groups. |
 | Escape / outside click | Dismiss menus and expanded views. During interaction, plain Escape reaches the app. |
@@ -163,42 +164,49 @@ inherit icon appearance and placement settings.
 
 ### Preview interaction
 
-Enable **Preview interaction → Interactive previews** in Floating previews mode.
-Use **Interact** or **Super+left click** on content; activation does not click the
-app. Group covers expand first for exact-window selection. Optional keyboard input
-acquires focus on a content click, never on hover.
+In **Floating previews → Preview interaction**, choose **Manual** to enter a window
+with **Interact** or **Super+left click**. Choose **Always** to send the first click,
+scroll, or drag directly to the app. **Manage** opens window actions and **Restore**
+returns the full window. Group covers expand so you can select the exact window.
+
+To prevent accidental restores, set **Click on a passive preview** to **Do nothing**.
+In Manual mode you can also choose **Start interacting**, which consumes the first
+click. Existing installations retain their click behavior.
 
 ![Using, resizing and scrolling a stashed Brave preview; optional interactive resize handles enabled.](docs/media/interactive-preview.gif)
 
 | Key | Default | Options / meaning |
 |---|---|---|
-| `floatingPreviewInteraction` | `off` | `off`, `on` |
-| `floatingPreviewActivation` | `explicit` | `explicit`: Interact; `click`: first click activates; Super+left click works with either |
+| `floatingPreviewInteraction` | `off` | `off`, `on` (Manual), `always` |
+| `floatingPreviewActivation` | `explicit` | For a passive preview, `explicit` restores, `ignore` does nothing, and `click` starts Manual interaction. Always sends clicks to the app. |
 | `floatingPreviewKeyboard` | `mouse` | `mouse`: pointer only; `click`: mouse and click-to-focus keyboard |
 | `floatingPreviewFullscreen` | `preview` | `preview`: fullscreen inside miniature; `desktop`: restore for fullscreen |
 | `floatingPreviewInteractionFps` | `60` | `30`, `60`; active rendering limit |
-| `floatingPreviewControls` | `hover` | `hover`, `always`; controls when inactive, always visible during interaction |
+| `floatingPreviewControls` | `hover` | `hover`, `always`; controls appear on hover or stay visible. A Manual session keeps them visible |
 | `floatingPreviewInteractionResize` | `off` | `off`, `on`; resize handles during interaction |
 | `floatingPreviewExitShortcut` | `CTRL + ALT + Escape` | Session-only exit chord; empty disables; occupied bindings rejected |
 
-One preview receives app input at a time and renders live independently of the
-saved update policy. It supports clicks, scrolling, dragging and, when enabled,
-typing, selection, clipboard and app shortcuts. Browser tabs stay inside the preview.
+With keyboard input enabled, click a preview to type into it. Hovering or
+scrolling another preview leaves typing in the focused app. A held drag stays
+with its source through release. The active preview renders live. Idle previews
+follow the saved update policy. Selection, clipboard, app shortcuts and browser
+tabs work inside the miniature.
 With the default fullscreen policy, a video's fullscreen button, F11 or Super+F
 fills the miniature; keyboard commands require keyboard focus. Fullscreen remains
 after stopping input. For continuous picture-in-picture, choose **Always live**
 and **Enhanced** support.
 
 File drag-and-drop works between normal windows and previews, including two
-previews. Enter interaction on a preview source; destinations accept drops without
-activating input. Expand grouped previews to choose a window. Drops briefly refresh
+previews. Manual requires activating the preview source. Always lets you drag
+directly. Destinations accept drops in either mode. Expand grouped previews to choose a window. Drops briefly refresh
 snapshots before restoring the saved update policy. Verified with native Wayland
 Flea and Brave; applications decide which files and drop actions they accept.
 Restore XWayland windows to receive file drops.
 
-**Stop**, the exit shortcut or an outside click ends interaction; pointer leave
-does not. Use **Stop** or **Manage** before moving. Optional interactive resize
-handles pause app input during a drag and resume when the new frame is ready.
+An outside click or the exit shortcut releases app focus. In Manual, **Stop**
+also ends the session. In Always, the next content click works immediately.
+Super+left drag moves the miniature and Super+right drag resizes it, including
+with resize handles hidden. Unmodified content drags stay available to the app.
 Modal dialogs, overflowing popups and external activation/window-management requests
 restore the full window. Pointer-locked apps and
 input-method popup positioning require restoration. Interaction respects
