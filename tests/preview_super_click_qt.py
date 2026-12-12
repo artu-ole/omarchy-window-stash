@@ -46,6 +46,7 @@ ShellRoot {
   property int phase:0
   property int serial:0
   property var point:null
+  readonly property var sceneTargets:previews.dropScene()
   property var first:({id:"first",address:"0x1",pid:11,stableId:"a",tag:"owned-a",phase:"stashed",size:[640,420],title:"First",app:"test"})
   property var second:({id:"second",address:"0x2",pid:12,stableId:"b",tag:"owned-b",phase:"stashed",size:[640,420],title:"Second",app:"test"})
   QtObject {
@@ -104,6 +105,17 @@ ShellRoot {
   function one() {return previews.cardList()[0]}
   function image(card) {return card.children.find(function(child) {return child.objectName==="floating-preview-source"})}
   function check(value,message) {if(!value) throw new Error(message)}
+  function checkControls(card) {
+    const controls=card.details().interaction.controlsRect
+    const expected=Interaction.controlsPlacement(card.visualRectOf(card),previews.area,controls.width,controls.height)
+    check(card.controlsOutside && expected && Math.abs(controls.x-expected.x)<.1 && Math.abs(controls.y-expected.y)<.1,
+      "Detached controls fell behind the preview: "+JSON.stringify({controls,expected}))
+    check(card.shortcutControlHit(previews.monitor.x+expected.x+2,previews.monitor.y+expected.y+2),
+      "The moving toolbar lost its hit region")
+    const target=sceneTargets.find(item=>item.viewKey===card.key+":controls")
+    check(target && Math.abs(target.bounds.x-previews.monitor.x-expected.x)<.1 && Math.abs(target.bounds.y-previews.monitor.y-expected.y)<.1,
+      "The moving toolbar left its drop blocker behind")
+  }
   function setting(key,value) {var next=Object.assign({},previews.config);next[key]=value;previews.config=next}
   function press(card) {
     var rect=card.nativeImageRect();point={x:rect.x+rect.width*.35,y:rect.y+rect.height*.7};serial++
@@ -312,6 +324,7 @@ ShellRoot {
           previews.groups=[{key:"window:first",windows:[root.first]}]
           setting("floatingPreviewSizing","preset")
           setting("floatingPreviewInteraction","always")
+          setting("floatingPreviewControls","hover")
           setting("floatingPreviewLock","unlocked")
         } else if(root.phase===15) {
           var cover=one(),left=cover.x,top=cover.y,before=fake.begun
@@ -320,6 +333,7 @@ ShellRoot {
           var dx=left>400 ? -320 : 320
           check(previews.handleActivationShortcut(serial,"move",point.x+dx,point.y+20) && cover.held,"Crossing the threshold did not pin the miniature")
           check(Math.abs(cover.x-left-dx)<1 && Math.abs(cover.y-top-20)<1,"Movement did not follow the original grab position")
+          checkControls(cover)
           var heldTarget=cover.dropSceneEntry()
           check(heldTarget.eligible && heldTarget.id==="first" && JSON.stringify(heldTarget.excludeRects)==JSON.stringify([heldTarget.rect]),"Moving did not preserve the keyboard source and block pointer input")
           check(fake.cursors[fake.cursors.length-1].corner==="move","Moving used the wrong cursor")
@@ -336,11 +350,15 @@ ShellRoot {
           check(cover.beginNativeInteraction() && cover.interactionActive,"Could not start manual session")
           var left=cover.x,top=cover.y,dx=left>400 ? -80 : 80,dy=top>300 ? -30 : 30
           check(press(cover) && previews.handleActivationShortcut(serial,"move",point.x+dx,point.y+dy),"Manual active miniature rejected a move")
+          dx*=2
+          check(previews.handleActivationShortcut(serial,"move",point.x+dx,point.y+dy),"Manual drag stopped after one move")
           check(Math.abs(cover.x-left-dx)<1 && Math.abs(cover.y-top-dy)<1 && cover.held,"Manual move used the wrong coordinates")
+          checkControls(cover)
           check(previews.handleActivationShortcut(serial,"drag-release",point.x+dx,point.y+dy) && !cover.held && cover.interactionActive,"Moving interrupted the manual input session")
           check(!fake.restored && previews.drafts[cover.key],"Move did not retain the miniature and save its placement")
           endInput()
           setting("floatingPreviewInteraction","always")
+          setting("floatingPreviewControls","always")
           setting("floatingPlacement","edges")
           setting("animations","full")
         } else if(root.phase===17) {
@@ -354,6 +372,7 @@ ShellRoot {
           fake.pendingCloseIds={}
         } else if(root.phase===18) {
           var cover=one(),target=cover.dropSceneEntry()
+          checkControls(cover)
           if(cover.moving) {
             check(JSON.stringify(target.excludeRects)===JSON.stringify([target.rect]),"Gravity registered a stale clickable position");return
           }

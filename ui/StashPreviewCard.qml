@@ -320,7 +320,7 @@ Item {
   function globalRectOf(item,rect) {
     var monitor=typeof stash.screenMonitor==="function" ? stash.screenMonitor(screenName) : null
     if(!monitor || !item) return null
-    var local=visualRectOf(item,rect)
+    var local=item===coordinateRoot && rect ? rect : visualRectOf(item,rect)
     return {x:monitor.x+local.x,y:monitor.y+local.y,width:local.width,height:local.height}
   }
   function nativeImageRect() {
@@ -333,7 +333,7 @@ Item {
     var clip=monitor && interactionClipRect ? {x:monitor.x+interactionClipRect.x,y:monitor.y+interactionClipRect.y,
       width:interactionClipRect.width,height:interactionClipRect.height} : null
     var excluded=Interaction.exclusions(nativeImageRect(),overlays,clip)
-    if(interactionBar.visible && controlsOutside) excluded.push(globalRectOf(interactionBar))
+    if(controlsOutside) excluded.push(globalRectOf(coordinateRoot,interactionBar.placement))
     // Reserve management targets before activating native input. Full handle
     // bounds also protect presses in a captured image's letterbox/inset.
     if(resizeAvailable && resizeDuringInteraction) {
@@ -377,8 +377,8 @@ Item {
     return value
   }
   function dropControlsBlocker() {
-    if(!visible || !captureAllowed || !controlsOutside || !interactionBar.visible) return null
-    var bounds=globalRectOf(interactionBar)
+    if(!visible || !captureAllowed || !controlsOutside) return null
+    var bounds=globalRectOf(coordinateRoot,interactionBar.placement)
     return Interaction.validRect(bounds) ? {monitor:screenName,viewKey:key+":controls",bounds:bounds,rect:bounds,excludeRects:[],eligible:false} : null
   }
   function shortcutHit(x,y) {
@@ -675,14 +675,20 @@ Item {
     readonly property bool showsInteract:card.config.floatingPreviewInteraction==="on" || card.interactionBusy
     readonly property int buttonCount:showsInteract ? 3 : 2
     readonly property real buttonSize:Math.max(10,Math.min(24,(card.width-4)/buttonCount,card.height-6))
-    readonly property bool hoverTarget:card.hovered || controlHover.hovered
+    readonly property bool hoverTarget:card.held || card.hovered || controlHover.hovered
     onHoverTargetChanged: {
       if(hoverTarget) controlGrace.stop()
       else if(card.alwaysInteraction) controlGrace.restart()
     }
     Timer {id:controlGrace;interval:180}
     HoverHandler {id:controlHover}
-    readonly property var placement:card.alwaysInteraction || card.interactionBusy || card.resizeResumePending ? Interaction.controlsPlacement(card.visualRectOf(card),card.managementArea,width,height) : null
+    // mapToItem() doesn't track movement. Recompute the detached toolbar's
+    // position on the same geometry changes as the preview's input region.
+    readonly property var placement:card.alwaysInteraction || card.interactionBusy || card.resizeResumePending
+      ? placementFor(card.interactionGeometryRevision) : null
+    function placementFor(revision) {
+      return Interaction.controlsPlacement(card.visualRectOf(card),card.managementArea,width,height)
+    }
     parent:card.controlsOutside ? card.coordinateRoot : card
     visible:card.visible && (card.interactionEnabled || card.interactionBusy || card.config.floatingPreviewActivation==="ignore") && !!card.displayRecord
       && (card.group.windows.length===1 || card.interactionBusy)
