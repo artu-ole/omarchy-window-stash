@@ -22,6 +22,7 @@ Item {
   property string mode:"still"
   property bool active:false
   property bool resizing:false
+  property int resizeEpoch:0
   property string animations:"off"
   property string animationSpeed:"normal"
   property size sourceSize:Qt.size(640,420)

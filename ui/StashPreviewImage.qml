@@ -15,6 +15,7 @@ Item {
   property string mode:"still"
   property bool active:false
   property bool resizing:false
+  property int resizeEpoch:0
   property string animations:"full"
   property string animationSpeed:"normal"
   readonly property var popupColors:Commons.Color.popups
@@ -39,10 +40,13 @@ Item {
   property string failureReason:""
   property int lookupBatch:0
   property string lookupKey:""
-  readonly property bool eligible:active && !failed && !!acceptedHandle && sourceHandle===acceptedHandle
-    && Capture.matches(record,verifiedClient) && Capture.matches(record,candidateIpc)
+  readonly property bool handleMatches:active && !failed && !!acceptedHandle && sourceHandle===acceptedHandle
+    && Capture.matches(record,candidateIpc)
+  readonly property bool eligible:handleMatches && Capture.matches(record,verifiedClient)
   readonly property string compatibilityKey:"preview:"+String(Date.now())+":"+String(Math.random())
-  readonly property bool compatibilityRequested:eligible && mode==="live" && !!stash
+  // Keep the existing rendering lease while rechecking the same window.
+  // Only a freshly verified client can open a replacement capture.
+  readonly property bool compatibilityRequested:handleMatches && (eligible || !!resizeFrame.sourceItem) && mode==="live" && !!stash
     && stash.snapshot.settings.livePreviewCompatibility==="enhanced"
   function syncCompatibility() { if (stash) stash.previewCompatibilityRequest(compatibilityKey,compatibilityRequested && record ? record.id : "") }
   onCompatibilityRequestedChanged:syncCompatibility()
@@ -72,6 +76,7 @@ Item {
   }
   function begin(retrying) {
     lookupBatch=0; retriedStream=retrying===true
+    resizeRetry.epoch=resizeEpoch
     // Keep watching the exact handle behind a retained frame, but require
     // a fresh client lookup before opening the replacement stream.
     verifiedClient=null; failed=false; failureReason=""
@@ -86,8 +91,22 @@ Item {
   function restartCapture() {begin()}
   function interrupted(reason) {
     if (!eligible) return
-    if (retriedStream) unavailable(reason)
-    else begin(true)
+    if (!retriedStream) begin(true)
+    else if (!resizeEpoch || hasContent) unavailable(reason)
+  }
+  // An empty replacement may itself have lost a buffer race. While the
+  // pointer is still resizing, retry at most once per new target, paced so
+  // rapid moves cannot start a client lookup on every frame.
+  Timer {
+    id:resizeRetry
+    property int epoch:0
+    interval:150
+    running:image.resizeEpoch!==0 && image.resizeEpoch!==epoch && image.retriedStream
+      && image.eligible && !image.hasContent
+    onTriggered:image.begin(true)
+  }
+  onResizeEpochChanged: {
+    if (!resizeEpoch && retriedStream && eligible && !hasContent) deadline.restart()
   }
   function verified(batch,clients) {
     if (!active || failed || batch!==lookupBatch || lookupKey!==identityKey) return
@@ -134,8 +153,7 @@ Item {
   onHasContentChanged: {
     if (hasContent) {
       deadline.stop()
-      // Each successful resize frame ends one interruption. A replacement
-      // stream that never produces a frame still gets no further retries.
+      // Each successful resize frame ends one interruption.
       if (resizing) retriedStream=false
     } else if (active && !failed) {
       // A resize can briefly empty a verified stream, or end its recording
@@ -147,7 +165,7 @@ Item {
   Timer {
     id:deadline; interval:1000
     onTriggered: {
-      if (image.compatibilityRequested && image.stash
+      if (image.eligible && image.compatibilityRequested && image.stash
           && ["starting","building","loading"].indexOf(image.stash.previewCompatibilityStatus.state)>=0) { restart(); return }
       if (image.hasContent) return
       if (image.eligible) image.interrupted("frame-timeout")

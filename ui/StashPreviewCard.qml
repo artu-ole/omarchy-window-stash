@@ -534,7 +534,9 @@ Item {
     height:Math.max(1,card.height-card.dimensions.header-card.dimensions.inset*2)
     record:card.displayRecord;stash:card.stash
     mode:card.live ? "live" : "still"
-    resizing:card.sourceResizeActive || card.sourceGeometryPending || card.awaitingGeometryCapture
+    // The parked window also changes size on displays that mirror this preview.
+    resizeEpoch:card.sourceGeometryState && card.sourceGeometryState.dragging ? card.sourceGeometryState.epoch : 0
+    resizing:card.sourceResizeActive || resizeEpoch!==0 || card.sourceGeometryPending || card.awaitingGeometryCapture
     visible:card.captureAllowed && card.visible && !card.retiring && !!card.displayRecord && card.displayRecord.previewFolded!==true
     active:visible && !card.deferCapture
     animations:card.animations;animationSpeed:card.animationSpeed

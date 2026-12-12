@@ -67,8 +67,10 @@ ShellRoot {
   id:root
   property var record:({id:"owned",address:"ab",pid:42,tag:"window-stash-owned",phase:"stashed"})
   property var client:CLIENT
-  property var snapshot:({settings:{livePreviewCompatibility:"standard"}})
+  property var snapshot:({settings:{livePreviewCompatibility:"enhanced"}})
+  property var previewCompatibilityStatus:({state:"ready"})
   property int phase:0
+  property double phaseStart:0
   function previewCompatibilityRequest(key,id) {}
   property StashClientLookup previewClientLookup:StashClientLookup {
     onGenerationChanged:if (generation===1) {
@@ -140,13 +142,39 @@ ShellRoot {
       } else if (root.phase===8) {
         if (!first.hasContent) return
         check(Hyprland.refreshes===8 && first.eligible,"A second resize interruption lost the preview")
+        first.mode="live"
+        first.resizeEpoch=1
         handle.frames=false
       } else if (root.phase===9) {
+        if (!first.retriedStream || !first.eligible) return
+        first.captureView.children[0].stopped()
+        check(!first.failed && !first.contentRect() && first.acceptedHandle===handle,"An empty replacement killed the resize preview")
+        root.phaseStart=Date.now()
+      } else if (root.phase===10) {
+        if (Date.now()-root.phaseStart<1100) return
+        check(Hyprland.refreshes===9 && !first.failed,"Holding the pointer still polled or abandoned capture")
+        root.phaseStart=Date.now()
+        first.resizeEpoch++
+      } else if (root.phase===11) {
+        first.resizeEpoch++
+        check(first.compatibilityRequested,"Retry dropped the verified rendering lease")
+        if (Date.now()-root.phaseStart<100) check(Hyprland.refreshes===9,"Resize retried on every pointer event")
+        if (Hyprland.refreshes<10 || !first.eligible) return
+        // This replacement silently loses its first frame. Only a new stream can recover.
+        first.captureView.children[0].hasContent=false
+        handle.frames=true
+      } else if (root.phase===12) {
+        first.resizeEpoch++
+        if (!first.hasContent) return
+        check(Hyprland.refreshes===11 && first.eligible,"Capture did not resume during continuous motion")
+        first.resizeEpoch=0
+        handle.frames=false
+      } else if (root.phase===13) {
         if (!first.failed) return
-        check(Hyprland.refreshes===9 && !first.eligible && !first.acceptedHandle,"Empty replacement stream retried indefinitely")
+        check(Hyprland.refreshes===12 && !first.eligible && !first.acceptedHandle,"Empty replacement stream retried indefinitely")
         handle.frames=true
         first.restartCapture()
-      } else if (root.phase===10) {
+      } else if (root.phase===14) {
         if (!first.hasContent) return
         first.captureView.children[0].stopped()
         check(!first.eligible && !first.hasContent && first.acceptedHandle===handle,"Resize lost the handle guard during revalidation")
@@ -154,7 +182,7 @@ ShellRoot {
         Hyprland.toplevels={values:[{address:"ab",lastIpcObject:root.client,wayland:handle}]}
       } else {
         if (root.previewClientLookup.inFlight || root.previewClientLookup.pending) return
-        check(first.failed && !first.eligible && !first.acceptedHandle,"A replaced handle reopened without verification")
+        check(first.failed && !first.eligible && !first.acceptedHandle && !first.compatibilityRequested,"A replaced handle retained capture or rendering")
         console.log("PREVIEW_CAPTURE_QT_PASS");Qt.quit()
       }
       root.phase++
@@ -173,5 +201,5 @@ ShellRoot {
     assert result.returncode == 0 and 'PREVIEW_CAPTURE_QT_PASS' in output, output
     assert not any(error in output for error in ('Binding loop', 'ReferenceError', 'TypeError', 'Cannot assign', 'Cannot read')), output
     calls = (folder/'calls').read_text().splitlines()
-    assert calls.count('-j clients') == 11, calls
+    assert calls.count('-j clients') == 14, calls
     print('Qt capture: burst sharing, late activation, stale reply rejection and bounded resize recovery passed')

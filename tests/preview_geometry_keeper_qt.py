@@ -53,6 +53,7 @@ ShellRoot {
           requestPreviewAspect("first",1.5,"width",false)
           requestPreviewAspect("first",2,"width",false)
           requestPreviewAspect("first",2.5,"width",false)
+          check(previewGeometryState("first").dragging,"Mirrored previews missed the resize gesture")
           check(queue.length===0,"Pointer resize bypassed the coalescing delay")
           firstEpoch=previewGeometryState("first").epoch
         } else if(root.phase===1) {
@@ -63,6 +64,7 @@ ShellRoot {
           check(!previewGeometryState("first").ready && previewGeometryState("first").requestedAspect===3,"A stale completed resize unlocked input")
         } else if(root.phase===2) {
           requestPreviewAspect("first",3.2,"width",true)
+          check(!previewGeometryState("first").dragging,"Release left capture retries armed")
           check(queue.length===1 && queue[0][2]==="3.2" && queue[0].indexOf("--settle")<0,"Release did not flush its latest target without blocking the action worker")
           runningArgs=queue[0];queue=[];worker.running=false
           currentEpoch=previewGeometryState("first").epoch

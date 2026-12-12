@@ -420,7 +420,7 @@ Item {
         || !snapshot.windows.some(function(record) {return record.id===id && record.phase==="stashed" && record.previewFolded!==true}) || pendingCloseIds[id] || pendingPreviewFoldIds[id]) return false
     if(previewInteractionRequest) endPreviewInteraction("preview-resize")
     var epoch=++previewGeometrySerial,states=Object.assign({},previewGeometryStates),drafts=Object.assign({},previewGeometryDrafts)
-    states[id]={epoch:epoch,requestedAspect:aspect,axis:axis,ready:false,pending:true,nativeRequired:false,reason:"Updating preview proportions…",captureRevision:0}
+    states[id]={epoch:epoch,dragging:!settle,requestedAspect:aspect,axis:axis,ready:false,pending:true,nativeRequired:false,reason:"Updating preview proportions…",captureRevision:0}
     if(zoomWidth) states[id].zoomWidth=zoomWidth
     var args=zoomWidth ? ["preview-zoom",id,aspect,Math.round(zoomWidth)] : ["preview-aspect",id,String(aspect),"--axis",axis]
     drafts[id]=args

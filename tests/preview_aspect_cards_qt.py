@@ -21,6 +21,7 @@ Item {
   property string mode:"still"
   property bool active:false
   property bool resizing:false
+  property int resizeEpoch:0
   property string animations:"off"
   property string animationSpeed:"normal"
   property size sourceSize:Qt.size(640,420)
@@ -89,7 +90,7 @@ ShellRoot {
     }
     function requestPreviewAspect(id,aspect,axis,settle) {
       requests=requests.concat([{id:id,aspect:aspect,axis:axis,settle:settle}])
-      var next=Object.assign({},states);next[id]={epoch:++serial,requestedAspect:aspect,axis:axis,pending:true,ready:false};states=next;return true
+      var next=Object.assign({},states);next[id]={epoch:++serial,dragging:!settle,requestedAspect:aspect,axis:axis,pending:true,ready:false};states=next;return true
     }
     function ready(aspect,size) {
       readyFor("first",aspect,size)
@@ -146,7 +147,7 @@ ShellRoot {
           config=Object.assign({},previews.config);config.floatingPreviewTitles="hidden";previews.config=config
           one().x=200;one().y=180;previews.save(one());originalHeight=one().height
           one().resizing=true;one().resizePressed("right");one().resizeRequested(140,0,"right")
-          check(image().resizing,"Side drag did not prepare resize recovery")
+          check(image().resizing && image().resizeEpoch===fake.serial,"Side drag did not prepare resize recovery")
           check(one().sourceResizeActive && image().mode==="live" && previews.config.floatingPreviewUpdate==="still","Responsive side drag did not temporarily update a Snapshot preview")
           near(one().height,originalHeight,"Horizontal edge changed the orthogonal dimension")
           check(one().aspectOverride>2 && fake.requests.length===1 && !fake.requests[0].settle,"Edge drag did not request live source reflow")
@@ -155,7 +156,7 @@ ShellRoot {
           check(fake.requests.length===2 && fake.requests[1].settle,"Edge release did not flush final native readiness")
           check(fake.saved[one().key].length===4,"Custom proportions were not persisted")
         } else if(root.phase===1) {
-          check(image().resizing,"Release discarded the frame before the application resized")
+          check(image().resizing && !image().resizeEpoch,"Release did not end retries while retaining the frame")
           check(!one().geometryReady && one().canResize && !one().beginNativeInteraction(),"Pending resize acquired input or locked management")
           fake.ready(2.2,[924,420])
         } else if(root.phase===2) {
