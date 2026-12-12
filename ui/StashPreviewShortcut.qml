@@ -69,16 +69,17 @@ Item {
   }
   function setResizeCursor(serial,corner) {
     if(!Number.isInteger(serial) || serial<=0 || serial>4294967295
-        || ["","top-left","top-right","bottom-left","bottom-right"].indexOf(corner)<0
-        || (corner && (!wanted || !cursorReady))) return false
+        || ["","move","top-left","top-right","bottom-left","bottom-right"].indexOf(corner)<0
+        || (corner && !cursorAvailable(corner))) return false
     pendingCursor={serial:serial,corner:corner};sendResizeCursor()
     return true
   }
+  function cursorAvailable(corner) {return wanted && (corner==="move" ? status.state==="ready" : cursorReady)}
   function sendResizeCursor() {
     if(resizeCursor.running || !pendingCursor) return
     var request=pendingCursor;pendingCursor=null
-    if(request.corner && (!wanted || !cursorReady)) return
-    // Only the bounded integer and whitelisted corner enter Lua. Native code
+    if(request.corner && !cursorAvailable(request.corner)) return
+    // Only the bounded integer and whitelisted gesture cursor enter Lua. Native code
     // checks that this serial still owns the physical preview resize gesture.
     resizeCursor.command=["hyprctl","repl","local api=hl.plugin and hl.plugin.window_stash_preview; if api and type(api.resize_cursor)=='function' then api.resize_cursor({serial="
       +request.serial+",corner='"+request.corner+"'}) end"]

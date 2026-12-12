@@ -100,7 +100,7 @@ PanelWindow {
   function preparePreviewFold(key,origin) {floatingPreviews.prepareFold(key,origin)}
   function handlePreviewShortcut(serial,phase,globalX,globalY) {
     if(!previewMode || dialogOpen || contextMenuOpen) {
-      floatingPreviews.activationShortcut=null;floatingPreviews.finishResizeShortcut();return false
+      floatingPreviews.cancelBodyShortcut();floatingPreviews.finishResizeShortcut();return false
     }
     return floatingPreviews.handleActivationShortcut(serial,phase,globalX,globalY)
   }
@@ -1409,7 +1409,7 @@ PanelWindow {
             visible:surface.previewMode && surface.config.floatingPreviewInteraction!=="off"
             readonly property string inputError:surface.config.floatingPreviewInteraction==="always" ? surface.stash.previewSceneError || "" : surface.stash.previewInteractionError || ""
             text:inputError || (surface.config.floatingPreviewInteraction==="always"
-              ? "Use the app directly in the preview. Use Restore for the full window or Manage for window actions."
+              ? "Use the app directly in the preview. Super + left drag moves it. Use Restore for the full window or Manage for window actions."
               : "Use Interact or Super + left click to enter the app. Clicking elsewhere ends interaction.")
             textFormat:Text.PlainText
             color:inputError ? Commons.Color.urgent : surface.popupColors.text

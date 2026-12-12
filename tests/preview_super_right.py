@@ -269,8 +269,19 @@ def main():
             wait(lambda: geometry(witness) == witness_geometry, 'Public witness did not return to its fixture geometry')
             print('PASS ordinary preview context menus and public floating-window Super+right resizing', flush=True)
 
-            configure('floatingPreviewInteraction', 'on')
+            configure('floatingPreviewInteraction', 'always')
             configure('floatingPreviewKeyboard', 'click')
+            wait(lambda: shell('status')['previewDrops']['status'].get('sceneOwner'),
+                 'Always-input scene was not ready for the first resize')
+            assert_handles(session, shaped(session, record), enabled=False)
+            resize(session, record, log, 'top-right', 40, -35)
+            assert_handles(session, shaped(session, record), enabled=False)
+            mapped_click(session, record, log, always=True)
+            private(session, record, saved)
+            assert geometry(witness) == witness_geometry, 'Always resize reached the underlying desktop window'
+            print('PASS Always Super+right from content with hidden handles, directional cursor and first click at resized coordinates', flush=True)
+
+            configure('floatingPreviewInteraction', 'on')
             start(session, record)
             assert_handles(session, shaped(session, record), enabled=False)
             mapped_click(session, record, log)

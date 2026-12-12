@@ -163,6 +163,19 @@ def main(fresh_support=False):
                 wait(lambda: len(events(log, 'press')) == before+1, 'Next ordinary click did not reach the active application')
                 print('PASS stock Super+left binding reaches exact preview activation without source/witness clicks, movement or orphan release; next ordinary click works', flush=True)
 
+                # A position-only move keeps the manual lease and keyboard focus.
+                value = card(session, record)
+                counts = len(events(log, 'press')), len(events(log, 'release'))
+                owner = active(record)['status']['status']['owner']
+                super_gesture(session, value['imageRect'], dx=90, dy=45)
+                moved = wait(lambda: (v := card(session, record))
+                             and abs(v['x'] - value['x'] - 90) <= 2 and abs(v['y'] - value['y'] - 45) <= 2 and v,
+                             'Super+left drag on active content did not move the preview')
+                assert not moved['held'] and active(record)['status']['status']['owner'] == owner
+                assert (len(events(log, 'press')), len(events(log, 'release'))) == counts, 'Moving a preview clicked its source'
+                assert geometry(control) == control_before
+                assert_source(record, original)
+                print('PASS Super+left moves active preview, preserves its input owner and original window geometry', flush=True)
                 stop()
                 value = ready(session, record)
                 counts = len(events(log, 'press')), len(events(log, 'release'))
@@ -202,6 +215,45 @@ def main(fresh_support=False):
                 stop()
                 configure('floatingPreviewActivation', 'explicit')
                 print('PASS explicit control and optional first-click activation remain available', flush=True)
+
+                # An Always preview in preset sizing still moves on its very first gesture.
+                configure('floatingPreviewSizing', 'preset')
+                configure('floatingPreviewKeyboard', 'click')
+                configure('floatingPreviewInteraction', 'always')
+                value = ready(session, record)
+                wait(lambda: shell('status')['previewDrops']['status'].get('sceneOwner'),
+                     'Always-input scene was not armed before the move')
+                counts = len(events(log, 'press')), len(events(log, 'release'))
+                public_geometry = geometry(control)
+                dx = -70 if value['x'] > 320 else 70
+                super_gesture(session, value['imageRect'], dx=dx, dy=25)
+                moved = wait(lambda: (v := card(session, record)) and abs(v['x'] - value['x'] - dx) <= 2
+                             and abs(v['y'] - value['y'] - 25) <= 2 and not v['held'] and v,
+                             'Super+left on Always content did not move the untouched preset preview')
+                assert (len(events(log, 'press')), len(events(log, 'release'))) == counts, 'Moving an Always preview clicked its app'
+                assert geometry(control) == public_geometry
+                assert_source(record, original)
+                wait(lambda: any(t.get('id') == record['id'] and t.get('eligible') and abs(t['bounds']['x'] - moved['x'] - session.monitor['x']) <= 2
+                                 for t in shell('status')['previewDrops']['targets']),
+                     'Moved preview did not publish its new input geometry')
+                img = moved['imageRect']
+                session.click({'x': img['x']+img['width']*.45, 'y': img['y']+img['height']*.7, 'width': 2, 'height': 2})
+                wait(lambda: (len(events(log, 'press')), len(events(log, 'release'))) == (counts[0]+1, counts[1]+1),
+                     'First ordinary click after moving an Always preview did not reach its app exactly once')
+                assert_source(record, original)
+                assert geometry(control) == public_geometry
+                typed = key_count(log, 'x')
+                super_gesture(session, moved['imageRect'], dx=-dx, dy=20)
+                wait(lambda: (v := card(session, record)) and abs(v['x'] - moved['x'] + dx) <= 2
+                     and abs(v['y'] - moved['y'] - 20) <= 2 and not v['held'], 'Focused Always preview did not move')
+                session.keys('x')
+                wait(lambda: key_count(log, 'x') == typed+1, 'Moving a focused Always preview interrupted typing')
+                assert geometry(control) == public_geometry
+                configure('floatingPreviewInteraction', 'on')
+                configure('floatingPreviewKeyboard', 'mouse')
+                configure('floatingPreviewSizing', 'free')
+                stop()
+                print('PASS Super+left moves untouched Always preview in preset sizing; next click reaches original exactly once', flush=True)
 
                 # A genuine stock move on a public window remains untouched.
                 before = geometry(control)

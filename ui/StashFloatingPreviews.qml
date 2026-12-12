@@ -67,7 +67,7 @@ Item {
   readonly property string shortcutViewStamp:JSON.stringify([active,captureAllowed,blocked,layout.page,expandedKey,
     config.presentation,config.scope,config.grouping,config.floatingPreviewInteraction,config.floatingPreviewSizing,
     config.floatingPreviewLock,stash.lifecycleReady,stash.bridgeReloadBusy,stash.previewCornerResizeReady,stash.previewRightResizeReady,screenName,monitor ? [monitor.x,monitor.y] : null])
-  onShortcutViewStampChanged: {activationShortcut=null;finishResizeShortcut()}
+  onShortcutViewStampChanged: {cancelBodyShortcut();finishResizeShortcut()}
   signal inputChanged()
   width:coordinateRoot.width;height:coordinateRoot.height
   visible:present && captureAllowed
@@ -145,7 +145,7 @@ Item {
     return null
   }
   function updateNativeInteractions() {cardList().concat(tileList()).forEach(function(card) {if(card.interactionBusy) card.syncNativeInteraction()})}
-  function shortcutAvailable() {return active && visible && captureAllowed && !blocked && config.floatingPreviewInteraction==="on"}
+  function shortcutAvailable() {return active && visible && captureAllowed && !blocked && ["on","always"].indexOf(config.floatingPreviewInteraction)>=0}
   function shortcutFrontAt(x,y) {
     if(!active || !visible || !captureAllowed || blocked) return null
     if(folded.hit(x,y)) return null
@@ -176,7 +176,7 @@ Item {
   }
   function handleResizeShortcut(serial,phase,x,y) {
     if(phase==="press") {
-      activationShortcut=null;finishResizeShortcut()
+      cancelBodyShortcut();finishResizeShortcut()
       if(stash.previewRightResizeReady!==true) return false
       var front=shortcutFrontAt(x,y),corner=front ? front.shortcutRightResizeCorner(x,y) : ""
       if(!corner || !front.beginResizeGesture(corner,true,true)) return false
@@ -197,10 +197,41 @@ Item {
     if(phase!=="move") finishResizeShortcut()
     return true
   }
+  function cancelBodyShortcut() {
+    var pending=activationShortcut
+    activationShortcut=null
+    if(!pending || !pending.dragging) return false
+    world.cancel(pending.key,false)
+    if(typeof stash.previewResizeCursor==="function") stash.previewResizeCursor(pending.serial,"")
+    scheduleLayout()
+    return true
+  }
+  function moveShortcut(pending,x,y,release) {
+    var card=cardForKey(pending.key),dx=x-pending.x,dy=y-pending.y
+    if(!pending.dragging && Math.hypot(dx,dy)<=6) return false
+    if(pending.tile || !card || !card.visible || !card.interactive || card.retiring || card.shortcutIdentity()!==pending.identity
+        || !shortcutAvailable() || config.floatingPreviewLock==="locked") {cancelBodyShortcut();return false}
+    if(!pending.dragging) {
+      if(!card.shortcutMoveReady() || card.interactionGeometryRevision!==pending.revision
+          || JSON.stringify(card.nativeImageRect())!==pending.rect) return false
+      // The physical gesture holds the pointer until release. Moving the image
+      // only changes its origin, so a manual keyboard session can stay active.
+      if(expanded) closeExpansion()
+      pending.dragging=true
+      activationShortcut=pending
+      card.shortcutMoving=true
+      world.press(card.key)
+      if(!card.held) {card.shortcutMoving=false;cancelBodyShortcut();return false}
+      if(typeof stash.previewResizeCursor==="function") stash.previewResizeCursor(pending.serial,"move")
+    }
+    world.drag(card.key,pending.left+dx,pending.top+dy)
+    if(release) {activationShortcut=null;world.release(card.key);scheduleLayout()}
+    return true
+  }
   function handleActivationShortcut(serial,phase,x,y) {
-    if(phase==="cancel") {activationShortcut=null;return finishResizeShortcut()}
+    if(phase==="cancel") {var moved=cancelBodyShortcut();return finishResizeShortcut() || moved}
     if(phase==="press") {
-      activationShortcut=null;finishResizeShortcut()
+      cancelBodyShortcut();finishResizeShortcut()
       var front=shortcutFrontAt(x,y),corner=front ? front.shortcutResizeCorner(x,y) : ""
       if(corner) {
         if(stash.previewCornerResizeReady!==true || !front.beginResizeGesture(corner,true)) return false
@@ -209,9 +240,10 @@ Item {
         return true
       }
       var candidate=shortcutCardAt(x,y)
-      if(!candidate || !candidate.interactionReady(true)) return false
+      if(!candidate || (!candidate.shortcutMoveReady() && !(config.floatingPreviewInteraction==="on" && candidate.interactionReady(true)))) return false
       activationShortcut={serial:serial,key:candidate.key,tile:candidate.expandedTile,identity:candidate.shortcutIdentity(),
-        revision:candidate.interactionGeometryRevision,rect:JSON.stringify(candidate.nativeImageRect())}
+        revision:candidate.interactionGeometryRevision,rect:JSON.stringify(candidate.nativeImageRect()),
+        dragging:false,x:x,y:y,left:candidate.x,top:candidate.y}
       return true
     }
     if(resizeShortcut) {
@@ -225,9 +257,15 @@ Item {
       if(phase!=="move") finishResizeShortcut()
       return true
     }
-    if(phase==="move") return !!activationShortcut && activationShortcut.serial===serial
-    var pending=activationShortcut;activationShortcut=null
-    if(phase!=="release" || !pending || pending.serial!==serial || !shortcutAvailable()) return false
+    var pending=activationShortcut
+    if(!pending || pending.serial!==serial) return false
+    if(phase==="move" || phase==="drag-release") {
+      var moving=moveShortcut(pending,x,y,phase==="drag-release")
+      if(!moving && phase==="drag-release") cancelBodyShortcut()
+      return moving || phase==="move"
+    }
+    cancelBodyShortcut()
+    if(phase!=="release" || !shortcutAvailable() || config.floatingPreviewInteraction!=="on") return false
     var target=shortcutCardAt(x,y)
     if(!target || target.key!==pending.key || target.expandedTile!==pending.tile || target.shortcutIdentity()!==pending.identity
         || target.interactionGeometryRevision!==pending.revision || JSON.stringify(target.nativeImageRect())!==pending.rect
@@ -393,7 +431,7 @@ Item {
     resetShape(card);return true
   }
   function clearExpandedGeometry() {expandedObservedSizes={};expandedPendingSizes={}}
-  function closeExpansion() {activationShortcut=null;pendingInteractionId="";expandedKey="";clearExpandedGeometry();selectedIndex=0;keyboardSelection=false;strip.contentY=0;scheduleRegions()}
+  function closeExpansion() {cancelBodyShortcut();pendingInteractionId="";expandedKey="";clearExpandedGeometry();selectedIndex=0;keyboardSelection=false;strip.contentY=0;scheduleRegions()}
   function selectTile(delta) {
     if(!expandedRecords.length) return
     selectedIndex=Geometry.clamp(selectedIndex+delta,0,expandedRecords.length-1);keyboardSelection=true
@@ -428,8 +466,8 @@ Item {
       if(!target || !target.visible || card.retiring) {world.remove(card.key);card.registered=false;return}
       if(card.held || card.resizing) return
       var body=world.body(card.key)
-      if(card.interactionBusy || card.resizeResumePending) {world.freeze(card.key,true);card.syncNativeInteraction();return}
       if(body && body.moving) return
+      if(card.interactionBusy || card.resizeResumePending) {world.freeze(card.key,true);card.syncNativeInteraction();return}
       var changed=!body || Math.abs(body.width-target.width)>.05 || Math.abs(body.height-target.height)>.05
       card.aspectOverride=target.aspectOverride || 0
       card.width=target.width
@@ -468,7 +506,7 @@ Item {
   onCaptureAllowedChanged: {if(!captureAllowed) closeExpansion();scheduleLayout()}
   onBlockedChanged: {if(blocked) {closeExpansion();cardList().forEach(function(card) {card.cancelInteraction()})};scheduleLayout()}
   onExpandedChanged: {expansionValidation.restart();scheduleRegions();scheduleLayout()}
-  onInteractingChanged: {activationShortcut=null;scheduleLayout();sourceGeometryDelay.restart();scheduleRegions()}
+  onInteractingChanged: {cancelBodyShortcut();scheduleLayout();sourceGeometryDelay.restart();scheduleRegions()}
   onExpandedRecordsChanged: {expansionValidation.restart();sourceGeometryDelay.restart();scheduleRegions()}
   onSavedPositionsChanged: {
     var next=Object.assign({},drafts)
@@ -516,7 +554,7 @@ Item {
     onMoved:function(key,x,y) {var card=previews.cardForKey(key);if(card && !card.retiring) {card.x=x;card.y=y}}
     onActivityChanged:function(key,held,moving) {
       var card=previews.cardForKey(key)
-      if(card) {card.held=held;card.moving=moving}
+      if(card) {card.held=held;card.moving=moving;if(!held && !moving) card.shortcutMoving=false}
       if(!held && !moving) previews.scheduleLayout()
       previews.scheduleRegions()
     }

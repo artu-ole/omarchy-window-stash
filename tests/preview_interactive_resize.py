@@ -94,7 +94,7 @@ def assert_source(session, record, saved):
     assert session.surface()['workspaceId'] == record['origin']['id'], 'Resize changed the visible workspace'
 
 
-def mapped_click(session, record, log):
+def mapped_click(session, record, log, *, always=False):
     value = shaped(session, record)
     before = counts(log)
     source_click(session, record, x=.6, y=.65)
@@ -105,7 +105,11 @@ def mapped_click(session, record, log):
     source = h.client(record['address'])['size']
     assert abs(event['x']-source[0]*.6) <= 5 and abs(event['y']-source[1]*.65) <= 5, \
         ('Resumed input retained the previous image mapping', event, source, value['imageRect'])
-    assert active(record), 'Resumed application click ended interaction'
+    if always:
+        wait(lambda: shell('status')['previewDrops']['status'].get('activeId') == record['id'],
+             'Ordinary click did not focus the resized Always miniature')
+    else:
+        assert active(record), 'Resumed application click ended interaction'
 
 
 def resize(session, record, log, edge, dx, dy, super_key=False, resume=True, physical_super=False):

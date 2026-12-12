@@ -30,6 +30,7 @@ Item {
   property string resizeGestureCorner:""
   property var resizeResume:null
   property var resizeBufferedDelta:null
+  property bool shortcutMoving:false
   property bool resizePhysicalReleased:false
   readonly property bool resizeResumePending:!!resizeResume
   readonly property bool resizeDuringInteraction:config.floatingPreviewInteractionResize==="on"
@@ -305,8 +306,8 @@ Item {
     }
     return excluded
   }
-  function interactionReady(allowGroup) {
-    return !interactionBusy && interactionEnabled && lifecycleAvailable && geometryReady && !!record
+  function interactionReady(allowGroup,allowActive) {
+    return (!interactionBusy || (allowActive===true && interactionActive)) && interactionEnabled && lifecycleAvailable && geometryReady && !!record
       && record.previewFolded!==true && !(stash.pendingPreviewFoldIds && stash.pendingPreviewFoldIds[record.id])
       && (!unfolding || presence>=.999)
       && (allowGroup || group.windows.length===1) && interactive && visible && captureAllowed && !retiring
@@ -318,15 +319,18 @@ Item {
     if(interactionClipRect && monitor) bounds=Interaction.intersection(bounds,{x:monitor.x+interactionClipRect.x,y:monitor.y+interactionClipRect.y,
       width:interactionClipRect.width,height:interactionClipRect.height})
     if(!Interaction.validRect(bounds)) return null
+    // Keep an existing keyboard owner valid during a position-only move.
+    // The full-image exclusion blocks pointer input and drops until it settles.
+    var positionChanging=alwaysInteraction && shortcutMoving
     var ready=interactionEnabled && lifecycleAvailable && geometryReady && !!displayRecord && group.windows.length===1
       && displayRecord.phase==="stashed" && displayRecord.previewFolded!==true
       && !(stash.pendingCloseIds && stash.pendingCloseIds[displayRecord.id])
       && !(stash.pendingPreviewFoldIds && stash.pendingPreviewFoldIds[displayRecord.id])
-      && (!unfolding || presence>=.999) && presence>=.999 && interactive && !retiring && !held && !moving && !resizing
+      && (!unfolding || presence>=.999) && presence>=.999 && interactive && !retiring && ((!held && !moving) || positionChanging) && !resizing
       && !resizeResumePending && visibleForInteraction(interactionGeometryRevision) && thumbnail.hasContent && thumbnail.eligible
       && Interaction.validRect(image)
     var value={monitor:screenName,viewKey:key,bounds:bounds,rect:Interaction.validRect(image) ? image : bounds,
-      excludeRects:nativeExcludeRects(),eligible:!!ready}
+      excludeRects:positionChanging && Interaction.validRect(image) ? [image] : nativeExcludeRects(),eligible:!!ready}
     if(ready) value.id=displayRecord.id
     return value
   }
@@ -365,6 +369,9 @@ Item {
     if(shortcutControlHit(x,y) || (closeButton.visible && Geometry.contains(globalRectOf(closeButton),x,y))) return ""
     var bounds=globalRectOf(card)
     return (y<bounds.y+bounds.height/2 ? "top" : "bottom")+"-"+(x<bounds.x+bounds.width/2 ? "left" : "right")
+  }
+  function shortcutMoveReady() {
+    return movable && config.floatingPreviewLock!=="locked" && interactionReady(true,true)
   }
   function shortcutIdentity() {
     return JSON.stringify({key:key,tile:expandedTile,windows:group.windows.map(function(window) {

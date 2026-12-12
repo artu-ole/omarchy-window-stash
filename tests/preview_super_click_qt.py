@@ -170,7 +170,7 @@ ShellRoot {
           setting("floatingPreviewInteraction","off")
           check(!press(one()) && !release(),"Disabled interaction accepted shortcut input")
           setting("floatingPreviewInteraction","on");setting("floatingPreviewLock","locked")
-          check(press(one()) && release() && fake.begun===2,"Locked placement prevented shortcut interaction")
+          check(press(one()) && previews.handleActivationShortcut(serial,"move",point.x+3,point.y+2) && release() && fake.begun===2,"Locked placement prevented shortcut interaction after pointer jitter")
           endInput();setting("floatingPreviewLock","unlocked")
           previews.groups=[{key:"app:test",windows:[root.first,root.second]}]
         } else if(root.phase===6) {
@@ -305,6 +305,56 @@ ShellRoot {
           check(eligible.every(function(item) {return item.order>scene.find(function(item) {return item.viewKey==="preview:app:test"}).order}),"Expanded tiles were not in front of their group cover")
           var tile=previews.tileList()[0];tile.interactionClipRect={x:0,y:0,width:1,height:1}
           check(!previews.dropScene().some(function(item) {return item.id===tile.record.id && item.eligible}),"Clipped group tile advertised invisible drop content")
+          previews.closeExpansion()
+          previews.groups=[{key:"window:first",windows:[root.first]}]
+          setting("floatingPreviewSizing","preset")
+          setting("floatingPreviewInteraction","always")
+          setting("floatingPreviewLock","unlocked")
+        } else if(root.phase===15) {
+          var cover=one(),left=cover.x,top=cover.y,before=fake.begun
+          check(press(cover),"Preset always-interactive miniature could not arm a move")
+          check(previews.handleActivationShortcut(serial,"move",point.x+3,point.y+2) && !cover.held && cover.x===left,"Small pointer jitter moved the preview")
+          var dx=left>400 ? -320 : 320
+          check(previews.handleActivationShortcut(serial,"move",point.x+dx,point.y+20) && cover.held,"Crossing the threshold did not pin the miniature")
+          check(Math.abs(cover.x-left-dx)<1 && Math.abs(cover.y-top-20)<1,"Movement did not follow the original grab position")
+          var heldTarget=cover.dropSceneEntry()
+          check(heldTarget.eligible && heldTarget.id==="first" && JSON.stringify(heldTarget.excludeRects)==JSON.stringify([heldTarget.rect]),"Moving did not preserve the keyboard source and block pointer input")
+          check(fake.cursors[fake.cursors.length-1].corner==="move","Moving used the wrong cursor")
+          check(previews.handleActivationShortcut(serial,"drag-release",point.x+dx,point.y+20) && !cover.held,"Move retained a stale grab after release")
+          var settledTarget=cover.dropSceneEntry()
+          check(settledTarget.eligible && JSON.stringify(settledTarget.excludeRects)!==JSON.stringify([settledTarget.rect]),"Settled image did not accept pointer input again")
+          check(fake.begun===before && !fake.restored,"Moving a preview leaked activation or restoration")
+          setting("floatingPreviewLock","locked")
+          check(!(press(cover) && previews.handleActivationShortcut(serial,"drag-release",point.x-100,point.y)),"Locked preview accepted a move")
+          setting("floatingPreviewLock","unlocked")
+          setting("floatingPreviewInteraction","on")
+        } else if(root.phase===16) {
+          var cover=one()
+          check(cover.beginNativeInteraction() && cover.interactionActive,"Could not start manual session")
+          var left=cover.x,top=cover.y,dx=left>400 ? -80 : 80,dy=top>300 ? -30 : 30
+          check(press(cover) && previews.handleActivationShortcut(serial,"move",point.x+dx,point.y+dy),"Manual active miniature rejected a move")
+          check(Math.abs(cover.x-left-dx)<1 && Math.abs(cover.y-top-dy)<1 && cover.held,"Manual move used the wrong coordinates")
+          check(previews.handleActivationShortcut(serial,"drag-release",point.x+dx,point.y+dy) && !cover.held && cover.interactionActive,"Moving interrupted the manual input session")
+          check(!fake.restored && previews.drafts[cover.key],"Move did not retain the miniature and save its placement")
+          endInput()
+          setting("floatingPreviewInteraction","always")
+          setting("floatingPlacement","edges")
+          setting("animations","full")
+        } else if(root.phase===17) {
+          var cover=one(),dx=420-cover.x,dy=210-cover.y
+          check(press(cover) && previews.handleActivationShortcut(serial,"move",point.x+dx,point.y+dy),"Could not drag an edge-gravity preview")
+          check(previews.handleActivationShortcut(serial,"drag-release",point.x+dx,point.y+dy) && cover.moving && !cover.held,"Edge gravity did not continue after release")
+          var target=cover.dropSceneEntry()
+          check(target.eligible && JSON.stringify(target.excludeRects)===JSON.stringify([target.rect]),"Moving to an edge accepted content input before settling")
+          fake.pendingCloseIds={first:true}
+          check(!cover.dropSceneEntry().eligible,"An unavailable moving source retained keyboard eligibility")
+          fake.pendingCloseIds={}
+        } else if(root.phase===18) {
+          var cover=one(),target=cover.dropSceneEntry()
+          if(cover.moving) {
+            check(JSON.stringify(target.excludeRects)===JSON.stringify([target.rect]),"Gravity registered a stale clickable position");return
+          }
+          check(target.eligible && JSON.stringify(target.excludeRects)!==JSON.stringify([target.rect]),"Gravity left a settled image blocked")
           console.log("PREVIEW_SUPER_CLICK_QT_PASS");Qt.quit()
         }
         root.phase++
