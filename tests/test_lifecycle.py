@@ -87,6 +87,26 @@ class LifecycleTests(unittest.TestCase):
         with self.keeper.locked():
             return self.keeper._cleanup_locked()
 
+    def test_zoom_ipc_preserves_commands_and_does_not_replay_a_failed_resize(self):
+        hypr = lifecycle.ZoomHyprland()
+        with patch.dict(os.environ, XDG_RUNTIME_DIR="/run/test", HYPRLAND_INSTANCE_SIGNATURE="session"), \
+                patch.object(lifecycle.socket, "socket") as connect, patch.object(lifecycle.Hyprland, "call") as fallback:
+            client = connect.return_value.__enter__.return_value
+            read = client.makefile.return_value.__enter__.return_value.read
+            read.side_effect = [b'[]', b'ok', b'error: stale source', TimeoutError()]
+            self.assertEqual(hypr.read("clients"), [])
+            client.connect.assert_called_with("/run/test/hypr/session/.socket.sock")
+            client.sendall.assert_called_with(b"j/clients")
+            hypr.eval("check()")
+            client.sendall.assert_called_with(b"/eval check()")
+            with self.assertRaisesRegex(RuntimeError, "stale source"):
+                hypr.call("repl", "resize()")
+            client.sendall.assert_called_with(b"/repl resize()")
+            with self.assertRaises(TimeoutError):
+                hypr.call("repl", "resize()")
+            self.assertEqual(client.sendall.call_count, 4)
+            fallback.assert_not_called()
+
     def test_zoom_uses_current_owner_and_reports_failure_without_ending_the_guardian(self):
         self.keeper.start()
         message = dict(action='zoom', id=self.ident, aspect=1.6, width=320, epoch=7)

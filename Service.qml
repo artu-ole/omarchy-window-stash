@@ -1236,7 +1236,9 @@ Item {
   Connections {
     target: Hyprland
     function onRawEvent(event) {
-      if (!event) return
+      // The wheel gesture changes no stash membership. A full list refresh
+      // here would block the next step behind an unrelated controller job.
+      if (!event || event.name==="window-stash-super-zoom") return
       if(event.name==="window-stash-restore") root.restoreNativePreviewWindow(String(event.data || ""))
       if (event.name==="activewindowv2" && root.snapshot.windows.length) externalActivationDelay.restart()
       if (event.name==="configreloaded") {

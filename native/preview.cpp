@@ -386,7 +386,7 @@ void cancelPreviewDrag();
 void cancelSourceDrag(const std::string& id);
 bool consumeDragActivation(const PHLWINDOW& candidate, bool explicitFocus);
 void synchronize();
-SourceGeometry sourceGeometryDetails(const Identity& identity);
+SourceGeometry sourceGeometryDetails(const Identity& identity, bool snapZoom = false);
 bool superClickSurfaceValid(const SP<CWLSurfaceResource>& surface);
 
 bool currentOwner(const std::string& owner) {
@@ -2630,9 +2630,18 @@ void mouseAxis(const IPointer::SAxisEvent& event, Event::SCallbackInfo& info) {
         // workspace binding sees it. Keep fractional high-resolution steps.
         info.cancelled = true;
         const double steps = event.deltaDiscrete ? -double(event.deltaDiscrete) / 120.0 : -event.delta / 15.0;
-        if (std::isfinite(steps) && steps != 0)
+        if (std::isfinite(steps) && steps != 0) {
+            // Release the Always input owner before the shell requests a
+            // resize. Its asynchronous scene update can arrive too late.
+            if (interaction && !interaction->sceneOwner.empty()) {
+                std::string scene;
+                const auto target = alwaysTarget(position, scene);
+                if (target && scene == interaction->sceneOwner && target->identity->id == interaction->identity.id)
+                    endInteraction("preview-resize");
+            }
             postPreviewEvent("window-stash-super-zoom", std::to_string(std::clamp(steps, -8.0, 8.0))
                 + "," + std::to_string(position.x) + "," + std::to_string(position.y));
+        }
         return;
     }
     std::string scene;
@@ -2995,7 +3004,7 @@ Identity readIdentity(lua_State* state, int table) {
     return identity;
 }
 
-SourceGeometry sourceGeometryDetails(const Identity& identity) {
+SourceGeometry sourceGeometryDetails(const Identity& identity, bool snapZoom) {
     SourceGeometry result;
     const auto window = identity.window.lock();
     if (!window || !sameWindow(identity, window.get(), true)) {
@@ -3017,6 +3026,11 @@ SourceGeometry sourceGeometryDetails(const Identity& identity) {
         result.reason = "fullscreen-cleanup";
     if (!result.reason.empty())
         return result;
+
+    // The preview frame stays fixed. Finish only the parked window's size
+    // animation, then still require the app to commit the new dimensions.
+    if (snapZoom && !interaction && !endingInteraction)
+        window->sizeAnimation()->warp();
 
     const auto root = window->wlSurface() ? window->wlSurface()->resource() : nullptr;
     if (!root || !root->m_mapped || !root->m_current.texture) {
@@ -3082,7 +3096,7 @@ SourceGeometry sourceGeometryDetails(const Identity& identity) {
 int sourceGeometry(lua_State* state) {
     try {
         const auto identity = readIdentity(state, 1);
-        const auto geometry = sourceGeometryDetails(identity);
+        const auto geometry = sourceGeometryDetails(identity, lua_isboolean(state, 2) && lua_toboolean(state, 2));
         lua_newtable(state);
         if (const auto window = identity.window.lock(); window && !geometry.xwayland) {
             if (const auto xdg = BridgeView::xdgSurface(window); xdg && xdg->m_toplevel) {

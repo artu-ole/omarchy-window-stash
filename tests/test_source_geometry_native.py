@@ -69,6 +69,8 @@ struct CWindow {
  int getPID() const { return pid; }
  std::shared_ptr<WLSurface> wlSurface() const { return surface; }
  Vector2D size(int mode) const { return mode == Desktop::View::IGeometric::GEOMETRIC_GOAL ? goal : current; }
+ CWindow* sizeAnimation() { return this; }
+ void warp() { current = goal; }
  Vector2D getReportedSize() const { return m_isX11 ? reported : surface->root->m_current.ackedSize; }
 };
 using PHLWINDOW = std::shared_ptr<CWindow>;
@@ -82,6 +84,7 @@ namespace Fullscreen {
  Controller* controller() { static Controller result; return &result; }
 }
 bool reloadPending = false;
+bool interaction = false, endingInteraction = false;
 enum class FullscreenResize { None, Exit, Nudge, Restore };
 '''
 
@@ -98,8 +101,12 @@ int main() {
  // the client has processed its configure or supplied matching frame geometry.
  window->goal = {1200,600};
  assert(sourceGeometryDetails(identity).reason == "configure-pending");
- window->current = window->goal;
- assert(sourceGeometryDetails(identity).reason == "configure-pending");
+ assert(window->current != window->goal);
+ interaction = true;
+ assert(!sourceGeometryDetails(identity, true).ready && window->current != window->goal);
+ interaction = false;
+ assert(sourceGeometryDetails(identity, true).reason == "configure-pending");
+ assert(window->current == window->goal);
  committed.ackedSize = window->goal;
  assert(sourceGeometryDetails(identity).reason == "frame-pending");
  window->m_xdgSurface->m_current.geometry.dimensions = window->goal;
@@ -129,7 +136,9 @@ int main() {
  committed.texture = std::make_shared<int>(1);
  // Ownership, privacy and a fullscreen cleanup transaction fail closed.
  window->m_workspace->m_name = "1";
- assert(sourceGeometryDetails(identity).reason == "window-unavailable");
+ window->current = {601,300};
+ assert(sourceGeometryDetails(identity, true).reason == "window-unavailable" && window->current != window->goal);
+ window->current = window->goal;
  window->m_workspace->m_name = WORKSPACE;
  window->m_ruleApplicator->m_tagKeeper.tag.clear();
  assert(sourceGeometryDetails(identity).reason == "window-unavailable");
@@ -185,7 +194,8 @@ class SourceGeometryNativeTests(unittest.TestCase):
         source = (ROOT/'native/preview.cpp').read_text()
         structures = ''.join(re.search(r'^struct '+name+r' \{.*?^\};', source, re.M | re.S)[0]+'\n'
                              for name in ('Identity', 'SourceGeometry'))
-        boundary = ('struct Transition { Identity identity; FullscreenResize resize; };\n'
+        boundary = ('SourceGeometry sourceGeometryDetails(const Identity&, bool = false);\n'
+                    'struct Transition { Identity identity; FullscreenResize resize; };\n'
                     'std::unordered_map<std::string,Transition> fullscreenTransitions;\n')
         implementation = production_function('bool', 'sameWindow')+production_function('SourceGeometry', 'sourceGeometryDetails')
         with tempfile.TemporaryDirectory(prefix='stash-source-geometry-') as temporary:

@@ -162,7 +162,7 @@ per monitor, separately from icon positions. Right-click **Reset preview proport
 to restore the original ratio. Locked placement or preset sizing disables resizing.
 
 **Super+scroll** changes the hidden app's working size while keeping the preview
-in place. Each wheel step changes the scale by a factor of 1.15, subject to the
+in place. Each wheel step changes the scale by a factor of 1.05, subject to the
 app's minimum size. Restoring the window returns it to its original desktop size.
 Zoom is available in Manual and Always, and on free, unlocked view-only previews.
 

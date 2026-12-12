@@ -89,11 +89,14 @@ def modifier():
                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
-def zoom(session, record, steps):
+def zoom(session, record, steps, hover_focus=False):
     before = shaped(session, record)
     original = h.client(record['address'])['size']
     request = active(record)
     session.move(*point(before, 'bottom-right'))
+    if hover_focus:
+        wait(lambda: shell('status')['previewDrops']['status'].get('activeId') == record['id'],
+             'The preview did not acquire hover focus before zoom')
     held = modifier()
     try:
         time.sleep(.3)
@@ -105,7 +108,7 @@ def zoom(session, record, steps):
     after = shaped(session, record)
     size = h.client(record['address'])['size']
     assert before['rect'] == after['rect'], 'Super+scroll changed the outer frame'
-    assert abs(size[0] - original[0]/1.15**steps) <= 2, ('Zoom lost wheel steps', original, size)
+    assert abs(size[0] - original[0]/1.05**steps) <= 2, ('Zoom lost wheel steps', original, size)
     if request:
         wait(lambda: (current := active(record)) and current['request']['serial'] > request['request']['serial'],
              'Zoom did not resume the interactive preview')
@@ -294,10 +297,13 @@ def main():
 
             configure('floatingPreviewInteraction', 'always')
             configure('floatingPreviewKeyboard', 'click')
+            configure('floatingPreviewKeyboardFocus', 'hover')
             wait(lambda: shell('status')['previewDrops']['status'].get('sceneOwner'),
                  'Always-input scene was not ready for the first resize')
             assert_handles(session, shaped(session, record), enabled=False)
-            zoom(session, record, -3)
+            zoom(session, record, -1, hover_focus=True)
+            configure('floatingPreviewKeyboardFocus', 'click')
+            zoom(session, record, -2)
             resize(session, record, log, 'top-right', 40, -35)
             assert_handles(session, shaped(session, record), enabled=False)
             mapped_click(session, record, log, always=True)

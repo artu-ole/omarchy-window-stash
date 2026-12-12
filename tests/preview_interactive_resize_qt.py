@@ -45,6 +45,7 @@ import "ui/PreviewInteraction.js" as Interaction
 ShellRoot {
   id:root
   property int phase:0
+  property int restartsBeforeZoom:0
   property int ticks:0
   property real initialWidth:0
   property real initialHeight:0
@@ -241,7 +242,7 @@ ShellRoot {
           check(!fake.states.first.zoomWidth && fake.previewInteractionStopping,"Zoom mutated an owned source")
           fake.acknowledge()
         } else if(root.phase===15) {
-          check(Math.round(fake.states.first.zoomWidth)===658 && !one().geometryReady,"Zoom did not coalesce all steps")
+          check(Math.round(fake.states.first.zoomWidth)===864 && !one().geometryReady,"Zoom did not coalesce all steps")
           fake.ready()
         } else if(root.phase===16) {
           check(!one().geometryReady && !one().interactionActive,"Zoom resumed before a fresh capture")
@@ -249,6 +250,19 @@ ShellRoot {
         } else if(root.phase===17) {
           check(one().interactionActive && fake.begun===9,"Zoom failed to resume the same window")
           check(one().width===root.initialWidth && one().height===root.initialHeight,"Zoom changed the outer frame")
+          root.restartsBeforeZoom=image().restarts
+          const bounds=one().globalRectOf(one())
+          check(previews.handleZoom(-1,bounds.x+100,bounds.y+70),"Reverse zoom failed")
+          fake.acknowledge()
+        } else if(root.phase===18) {
+          const state=fake.states.first,width=Math.round(state.zoomWidth)
+          check(width===907 && !one().interactionActive,"Reverse zoom did not use the last confirmed width")
+          image().sourceSize=Qt.size(width,Math.round(width/state.requestedAspect))
+        } else if(root.phase===19) {
+          check(!one().geometryReady && !one().interactionActive,"A live frame bypassed native readiness")
+          fake.ready()
+        } else if(root.phase===20) {
+          check(one().interactionActive && fake.begun===10 && image().restarts===root.restartsBeforeZoom,"Zoom discarded a matching live frame")
           console.log("PREVIEW_INTERACTIVE_RESIZE_QT_PASS");Qt.quit()
         }
         root.phase++

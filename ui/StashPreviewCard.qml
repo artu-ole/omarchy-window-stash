@@ -48,6 +48,7 @@ Item {
   property var sourceSizes:({})
   property real aspectOverride:0
   property int appliedGeometryEpoch:0
+  property int zoomFrameEpoch:0
   property bool awaitingGeometryCapture:false
   property real expectedSourceAspect:0
   readonly property string geometryWatchKey:"geometry:"+String(Date.now())+":"+String(Math.random())
@@ -157,7 +158,7 @@ Item {
   }
   onGeometryIdentityKeyChanged: {
     if(resizing || held || moving) cancelInteraction()
-    appliedGeometryEpoch=0;awaitingGeometryCapture=false;expectedSourceAspect=0;syncGeometryVisibility();sourceGeometryUpdate.restart()
+    appliedGeometryEpoch=0;zoomFrameEpoch=0;awaitingGeometryCapture=false;expectedSourceAspect=0;syncGeometryVisibility();sourceGeometryUpdate.restart()
   }
   onSourceGeometryStateChanged: {sourceGeometryUpdate.restart();resizeTransactionDelay.restart()}
   onGeometryReadyChanged:resizeTransactionDelay.restart()
@@ -247,7 +248,7 @@ Item {
     var ratio=dimensions.aspect
     var maximum=Math.min(8192,8192*ratio,Math.sqrt(16777216*ratio))
     var minimum=Math.min(maximum,Math.max(160,90*ratio))
-    var target=Geometry.clamp(sourceWidth*Math.pow(1.15,-steps),minimum,maximum)
+    var target=Geometry.clamp(sourceWidth*Math.pow(1.05,-steps),minimum,maximum)
     if(target===sourceWidth) return true
     if(interactionActive && !resizeResumePending) {
       resizeResume={id:record.id,identity:shortcutIdentity(),key:key,policy:resizePolicy,epoch:stash.beginPreviewResize(),zoom:true}
@@ -474,7 +475,11 @@ Item {
   function syncSourceGeometry() {
     var state=sourceGeometryState
     if(!state || !state.ready || !state.captureRevision || state.captureRevision===appliedGeometryEpoch || resizing || !visible || !captureAllowed || retiring || (displayRecord && displayRecord.previewFolded===true)) return
-    var restart=thumbnail.active
+    // A live capture can deliver the new frame before the native readiness
+    // reply. Keep it only if its size changed during this exact zoom.
+    var freshZoom=state.zoomWidth && zoomFrameEpoch===state.captureRevision && state.size
+      && thumbnail.sourceSize.width===state.size[0] && thumbnail.sourceSize.height===state.size[1] && frameMatchesGeometry()
+    var restart=thumbnail.active && !freshZoom
     awaitingGeometryCapture=true;appliedGeometryEpoch=state.captureRevision;expectedSourceAspect=Number(state.aspect)
     sourceGeometryAccepted(state)
     if(restart && typeof thumbnail.restartCapture==="function") thumbnail.restartCapture()
@@ -540,7 +545,10 @@ Item {
     visible:card.captureAllowed && card.visible && !card.retiring && !!card.displayRecord && card.displayRecord.previewFolded!==true
     active:visible && !card.deferCapture
     animations:card.animations;animationSpeed:card.animationSpeed
-    onSourceSizeChanged: {sourceObservation.restart();interactionGeometry.restart();geometryFrameCheck.restart()}
+    onSourceSizeChanged: {
+      if(card.sourceGeometryState?.zoomWidth && hasContent && eligible) card.zoomFrameEpoch=card.sourceGeometryState.epoch
+      sourceObservation.restart();interactionGeometry.restart();geometryFrameCheck.restart()
+    }
     onHasContentChanged: {sourceObservation.restart();interactionGeometry.restart();geometryFrameCheck.restart()}
   }
   Rectangle {

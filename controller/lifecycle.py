@@ -20,7 +20,7 @@ import time
 import uuid
 
 sys.dont_write_bytecode = True
-from stash import CHOICES, DEFAULTS, LOCAL_SHORTCUT_DEFAULTS, PLUGIN, PREFIX, Stash, atomic_json, lua
+from stash import CHOICES, DEFAULTS, LOCAL_SHORTCUT_DEFAULTS, PLUGIN, PREFIX, Hyprland, Stash, atomic_json, lua
 import shortcuts
 from settings_ui import check_on_start
 
@@ -65,11 +65,35 @@ def valid_preferences(value):
     return result
 
 
+class ZoomHyprland(Hyprland):
+    """Send the usual guarded zoom commands without spawning hyprctl per check."""
+    def call(self, *args):
+        if args == ("clients", "-j"):
+            request = "j/clients"
+        elif len(args) == 2 and args[0] in ("eval", "repl"):
+            request = f"/{args[0]} {args[1]}"
+        else:
+            return super().call(*args)
+        path = Path(os.environ["XDG_RUNTIME_DIR"]) / "hypr" / os.environ["HYPRLAND_INSTANCE_SIGNATURE"]
+        with socket.socket(socket.AF_UNIX) as client:
+            client.settimeout(2)
+            client.connect(str(path / ".socket.sock"))
+            client.sendall(request.encode())
+            # Hyprland closes the connection after the complete reply. Never
+            # retry a resize on a partial reply or timeout.
+            with client.makefile("rb") as stream:
+                reply = stream.read().decode().strip()
+        if not reply or reply.startswith("error:"):
+            raise RuntimeError(reply or "Empty Hyprland reply")
+        return reply
+
+
 class LifecycleKeeper:
     def __init__(self, owner=None, stash=None, root=None, emit=None, migrate=None, notifier=None):
         self.owner = owner or uuid.uuid4().hex
         shortcuts._owner(self.owner)
         self.stash = stash or Stash()
+        self.zoom_stash = stash or Stash(ZoomHyprland())
         self.root = Path(root) if root is not None else ROOT
         self.emit = emit or (lambda value: None)
         self.notifier = notifier or (lambda: None)
@@ -286,9 +310,9 @@ class LifecycleKeeper:
             if message and message.get("action") == "zoom":
                 try:
                     if "width" in message:
-                        result = self.stash.preview_aspect(message["id"], message["aspect"], "height", source_width=message["width"])
+                        result = self.zoom_stash.preview_aspect(message["id"], message["aspect"], "height", source_width=message["width"])
                     else:
-                        result = self.stash.preview_geometry(message["id"])
+                        result = self.zoom_stash.preview_geometry(message["id"])
                 except (KeyError, OSError, RuntimeError, TypeError, ValueError, subprocess.SubprocessError) as error:
                     result = dict(ok=False, error=str(error))
                 self.emit(dict(state="zoom", owner=self.owner, epoch=message.get("epoch"), result=result))
