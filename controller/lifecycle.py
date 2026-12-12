@@ -65,8 +65,8 @@ def valid_preferences(value):
     return result
 
 
-class ZoomHyprland(Hyprland):
-    """Send the usual guarded zoom commands without spawning hyprctl per check."""
+class GeometryHyprland(Hyprland):
+    """Send the usual guarded preview commands without spawning hyprctl per check."""
     def call(self, *args):
         if args == ("clients", "-j"):
             request = "j/clients"
@@ -93,7 +93,7 @@ class LifecycleKeeper:
         self.owner = owner or uuid.uuid4().hex
         shortcuts._owner(self.owner)
         self.stash = stash or Stash()
-        self.zoom_stash = stash or Stash(ZoomHyprland())
+        self.geometry_stash = stash or Stash(GeometryHyprland())
         self.root = Path(root) if root is not None else ROOT
         self.emit = emit or (lambda value: None)
         self.notifier = notifier or (lambda: None)
@@ -305,17 +305,17 @@ class LifecycleKeeper:
                 return {"state": "waiting"}
             if not self.initialized:
                 return self._activate_locked()
-            # The live shell coalesces wheel input to one pending target. Use
-            # the already running controller to avoid Python startup per tick.
-            if message and message.get("action") == "zoom":
+            # The shell coalesces drag and wheel input to one pending target.
+            if message and message.get("action") == "geometry":
                 try:
-                    if "width" in message:
-                        result = self.zoom_stash.preview_aspect(message["id"], message["aspect"], "height", source_width=message["width"])
+                    if "aspect" in message:
+                        result = self.geometry_stash.preview_aspect(message["id"], message["aspect"], message["axis"],
+                                                                    source_width=message.get("width"))
                     else:
-                        result = self.zoom_stash.preview_geometry(message["id"])
+                        result = self.geometry_stash.preview_geometry(message["id"])
                 except (KeyError, OSError, RuntimeError, TypeError, ValueError, subprocess.SubprocessError) as error:
                     result = dict(ok=False, error=str(error))
-                self.emit(dict(state="zoom", owner=self.owner, epoch=message.get("epoch"), result=result))
+                self.emit(dict(state="geometry", owner=self.owner, epoch=message.get("epoch"), result=result))
                 return {"state": "active"}
             self.checkpoint()
             force = isinstance(message, dict) and message.get("action") == "sync"

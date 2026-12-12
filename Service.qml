@@ -98,7 +98,7 @@ Item {
   property int previewGeometrySerial:0
   property int runningGeometryEpoch:0
   property bool runningGeometryReplied:false
-  property bool zoomInFlight:false
+  property bool geometryInFlight:false
   readonly property string previewInteractionStamp:JSON.stringify(PreviewInteraction.wire(previewInteractionRequest))
   readonly property InteractionHost previewInteractionWorker:interactionKeeper.item as InteractionHost
   onPreviewInteractionStampChanged:if(previewInteractionWorker) previewInteractionWorker.send()
@@ -142,8 +142,8 @@ Item {
   }
   function lifecycleStatus(value) {
     if (value.owner && value.owner!==lifecycleOwner) return
-    if (value.state==="zoom") {
-      if(zoomInFlight && value.epoch===runningGeometryEpoch) finishZoom(value.result)
+    if (value.state==="geometry") {
+      if(geometryInFlight && value.epoch===runningGeometryEpoch) finishGeometry(value.result)
       return
     }
     if (value.state==="error") {
@@ -177,7 +177,7 @@ Item {
     stderr:StdioCollector {id:lifecycleStderr}
     onExited:function(code) {
       root.lifecycleReady=false
-      if(root.zoomInFlight) root.finishZoom(null)
+      if(root.geometryInFlight) root.finishGeometry(null)
       if (code!==0) {
         root.lifecycleFailureDetail=String(lifecycleStderr.text || root.lifecycleError || "").slice(-1600)
         if(!root.lifecycleError) root.lifecycleError="Window Stash lifecycle support stopped unexpectedly"
@@ -377,8 +377,13 @@ Item {
   function previewGeometryCommand(args) {return args && ["preview-aspect","preview-geometry","preview-zoom"].indexOf(args[0])>=0}
   function previewGeometryState(id) {return previewGeometryStates[id] || null}
   function previewResizeCadence() {
-    var rate=snapshot.settings ? snapshot.settings.floatingPreviewResizeRate : "realtime"
-    return rate==="release" ? 0 : rate==="balanced" ? 60 : 16
+    switch(snapshot.settings?.floatingPreviewResizeRate) {
+    case "immediate": return 0
+    case "balanced": return 80
+    case "efficient": return 200
+    case "release": return -1
+    default: return 32
+    }
   }
   function previewGeometryVisible(id) {return Object.keys(previewGeometryWatchers).some(function(key) {return root.previewGeometryWatchers[key]===id})}
   function watchPreviewGeometry(key,id) {
@@ -426,13 +431,11 @@ Item {
     drafts[id]=args
     queue=queue.filter(function(args) {return !root.previewGeometryCommand(args) || args[1]!==id})
     previewGeometryStates=states;previewGeometryDrafts=drafts
-    if(settle) {
-      // Commit the final target immediately. Readiness polling stays async so
-      // a slow client cannot block another drag or unrelated window actions.
-      flushPreviewGeometry(id)
-      if(previewResizeCadence()===0 || Object.keys(previewGeometryDrafts).length===0) previewGeometryFlush.stop()
-      else if(!previewGeometryFlush.running) previewGeometryFlush.start()
-    } else if(previewResizeCadence()===0) previewGeometryFlush.stop()
+    // Immediate bypasses the timer. The queue still keeps just the newest
+    // target while a request is in flight. Release always wins for this id.
+    const cadence=previewResizeCadence()
+    if(settle || cadence===0) flushPreviewGeometry(id)
+    if(cadence<=0 || !Object.keys(previewGeometryDrafts).length) previewGeometryFlush.stop()
     else if(!previewGeometryFlush.running) previewGeometryFlush.start()
     return true
   }
@@ -449,7 +452,7 @@ Item {
     Object.keys(previewGeometryStates).forEach(function(id) {
       var state=root.previewGeometryStates[id]
       if(!state.pending || state.nativeRequired || !root.previewGeometryVisible(id) || root.previewGeometryDrafts[id]
-          || ((worker.running || root.zoomInFlight) && root.previewGeometryCommand(root.runningArgs) && root.runningArgs[1]===id)
+          || ((worker.running || root.geometryInFlight) && root.previewGeometryCommand(root.runningArgs) && root.runningArgs[1]===id)
           || root.queue.some(function(args) {return root.previewGeometryCommand(args) && args[1]===id})) return
       root.enqueue(["preview-geometry",id])
     })
@@ -645,15 +648,15 @@ Item {
       }
     }
   }
-  function finishZoom(result) {
-    zoomDeadline.stop()
-    zoomInFlight=false
+  function finishGeometry(result) {
+    geometryDeadline.stop()
+    geometryInFlight=false
     previewGeometryResult(result,runningArgs,runningGeometryEpoch)
     Qt.callLater(pump)
   }
-  Timer {id:zoomDeadline;interval:3000;onTriggered:root.finishZoom(null)}
+  Timer {id:geometryDeadline;interval:3000;onTriggered:root.finishGeometry(null)}
   function pump() {
-    if (worker.running || zoomInFlight || !lifecycleReady || previewInteractionStopping || bridgeReloadBusy) return
+    if (worker.running || geometryInFlight || !lifecycleReady || previewInteractionStopping || bridgeReloadBusy) return
     if (queue.length === 0) {
       if (pendingRefresh) { pendingRefresh = false; enqueue(["list"]) }
       return
@@ -665,10 +668,18 @@ Item {
     runningArgs=args; closeNotified=false
     runningGeometryEpoch=previewGeometryCommand(args) && previewGeometryStates[args[1]] ? previewGeometryStates[args[1]].epoch : 0
     runningGeometryReplied=false
-    if(args[0]==="preview-zoom" || (args[0]==="preview-geometry" && previewGeometryStates[args[1]]?.zoomWidth)) {
-      zoomInFlight=true
-      zoomDeadline.restart()
-      lifecycle.write(JSON.stringify({action:"zoom",epoch:runningGeometryEpoch,id:args[1],aspect:args[2],width:args[3]})+"\n")
+    // Keep a possible first-use bridge build on the standalone worker.
+    // Once loaded, reuse the running controller for both drags and zoom.
+    if(previewGeometryCommand(args) && (args[0]!=="preview-aspect" || previewShortcut.status.state==="ready" || bridgeSupportStatus.state==="current")) {
+      const request={action:"geometry",epoch:runningGeometryEpoch,id:args[1]}
+      if(args[0]!=="preview-geometry") {
+        request.aspect=Number(args[2])
+        request.axis=args[0]==="preview-zoom" ? "height" : args[4]
+        if(args[0]==="preview-zoom") request.width=args[3]
+      }
+      geometryInFlight=true
+      geometryDeadline.restart()
+      lifecycle.write(JSON.stringify(request)+"\n")
       return
     }
     worker.command = controllerCommand.concat(args)
@@ -728,7 +739,7 @@ Item {
     return true
   }
   function beginBridgeReload() {
-    if(!bridgeReloadBusy || bridgeReload.running || previewInteractionRequest || previewInteractionStopping || worker.running || zoomInFlight) return
+    if(!bridgeReloadBusy || bridgeReload.running || previewInteractionRequest || previewInteractionStopping || worker.running || geometryInFlight) return
     bridgeReloadWait.stop();bridgeReloadWaitDeadline.stop()
     bridgeReloadStage="building"
     bridgeReload.running=true
@@ -1098,7 +1109,7 @@ Item {
     options.previewPlacement=["auto","above","below","left","right"]; options.previewTitles=["shown","hidden"]
     options.floatingPreviewSizing=["free","preset"]; options.floatingPreviewScale=options.sizePreset
     options.floatingPreviewUpdate=["still","hover","live"]; options.floatingPreviewTitles=["shown","hidden"]
-    options.floatingPreviewResizeRate=["realtime","balanced","release"]
+    options.floatingPreviewResizeRate=["immediate","realtime","balanced","efficient","release"]
     options.floatingPreviewFrame=["shown","hidden"]; options.floatingPreviewLock=["locked","unlocked"]; options.floatingPreviewOverlap=["prevent","allow"]
     options.floatingPreviewInteractionResize=["off","on"]; options.floatingPreviewInteraction=["off","on","always"]; options.floatingPreviewActivation=["explicit","ignore","click"]
     options.floatingPreviewKeyboard=["mouse","click"]; options.floatingPreviewKeyboardFocus=["click","hover"]; options.floatingPreviewInteractionFps=["monitor","30","60","uncapped"]
@@ -1236,9 +1247,9 @@ Item {
   Connections {
     target: Hyprland
     function onRawEvent(event) {
-      // The wheel gesture changes no stash membership. A full list refresh
+      // These gestures change no stash membership. A full list refresh
       // here would block the next step behind an unrelated controller job.
-      if (!event || event.name==="window-stash-super-zoom") return
+      if (!event || event.name.startsWith("window-stash-super-")) return
       if(event.name==="window-stash-restore") root.restoreNativePreviewWindow(String(event.data || ""))
       if (event.name==="activewindowv2" && root.snapshot.windows.length) externalActivationDelay.restart()
       if (event.name==="configreloaded") {
@@ -1284,7 +1295,7 @@ Item {
         clickObserverActive:clickObserver.ready,clickObserverCount:clickObserver.clicks,pressedPointerButtons:Object.keys(root.pressedPointerButtons),
         pointer:{known:root.pointerKnown,tracking:root.pointerTracking,x:root.pointerPosition.x,y:root.pointerPosition.y},
         screens: root.snapshot.monitors.map(function(m) { return m.name }), dialog: root.contextOpen ? "menu" : root.dialogKind, context:{open:root.contextOpen,screen:root.contextScreen,workspace:root.contextWorkspace,ids:root.contextIds}, pendingCloseIds:Object.keys(root.pendingCloseIds), error: root.lastError,
-        queueLength: root.queue.length, controllerBusy: worker.running || root.zoomInFlight,
+        queueLength: root.queue.length, controllerBusy: worker.running || root.geometryInFlight,
         surfaces: root.surfaces.map(function(s) { return s.details() })})
     }
     function settings(): void { root.openDialog("settings", root.focusedScreen(), [], null) }

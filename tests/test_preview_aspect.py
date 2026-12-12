@@ -29,7 +29,6 @@ class AspectHypr(FakeHypr):
         self.input_active = False
         self.query_count = 0
         self.waits = 0
-        self.zooms = []
         self.on_geometry = None
         self.constrain = None
         self.released = []
@@ -40,7 +39,7 @@ class AspectHypr(FakeHypr):
     def wait_preview_fullscreen(self, record):
         self.waits += 1
 
-    def preview_geometry(self, record, size=None, expected_size=None, resizing=False, zoom=False):
+    def preview_geometry(self, record, size=None, expected_size=None, resizing=False):
         if self.on_geometry:
             self.on_geometry(record, size)
         source = self.client(record['address'])
@@ -53,7 +52,6 @@ class AspectHypr(FakeHypr):
         if expected_size is not None and source['size'] != expected_size:
             raise RuntimeError('The preview source changed size; retry the resize')
         if size is not None and size != source['size']:
-            self.zooms.append(zoom)
             self.dispatch_owned('window.resize', record, parked=True, x=size[0], y=size[1], relative=False)
             if self.constrain:
                 self.constrain(source)
@@ -93,7 +91,6 @@ class PreviewAspectTests(unittest.TestCase):
         second = self.stash.preview_aspect(self.ident, 1, 'height')
         self.assertEqual(second['size'], [800, 800])
         self.assertEqual(second['requestedSize'], [800, 800])
-        self.assertEqual(self.hypr.zooms, [False, False])
         self.assertTrue(second['ready'])
         self.assertEqual([name for name, _ in self.hypr.commands], ['window.resize', 'window.resize'])
         self.assertEqual(self.hypr.clients[0]['workspace']['name'], SPECIAL)
@@ -105,7 +102,6 @@ class PreviewAspectTests(unittest.TestCase):
             result = self.stash.preview_aspect(self.ident, 1.6, 'height', source_width=width)
             self.assertEqual(result['size'], expected)
             self.assert_original_saved()
-        self.assertEqual(self.hypr.zooms, [True, True])
         for width in (0, -1, True, 12.5, PREVIEW_MAX_DIMENSION+1):
             with self.assertRaises(ValueError):
                 self.stash.preview_aspect(self.ident, 1.6, 'height', source_width=width)
@@ -373,7 +369,8 @@ class PreviewAspectLuaTests(unittest.TestCase):
                        +'update=function(v) assert(v.owner=='+lua(preview_geometry_owner(self.record['id']))
                        +' and #v.windows==1 and v.windows[1].id=='+lua(self.record['id'])+');updates=updates+1;return {accepted=1} end,'
                        +'release=function(owner) assert(owner=='+lua(preview_geometry_owner(self.record['id']))+');releases=releases+1 end,'
-                       +'fullscreen_cleanup_pending=function(_) return false end,source_geometry=function(v) '
+                       +'fullscreen_cleanup_pending=function(_) return false end,source_geometry=function(v,snap) '
+                       +'assert(snap=='+lua(size is not None)+',"Only resize commands may finish the animation");'
                        +'assert(v.id=='+lua(self.record['id'])+' and v.pid==73 and v.stable_id=="18000001" and v.tag=='+lua(self.record['tag'])+');return '+encode(geometry)+' end}\n')
         source += change+'\nlocal ok,result=pcall(function()\n'+calls[0]+'\nend)\n'
         source += 'print(tostring(ok));print(tostring(result));print(resized);print(original.fullscreen_client);print(current.size.x);print(current.size.y);print(updates);print(releases)\n'

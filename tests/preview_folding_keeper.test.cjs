@@ -3,7 +3,7 @@ const fs = require('node:fs');
 const vm = require('node:vm');
 
 const source = fs.readFileSync('Service.qml', 'utf8');
-const functions = ['enqueue', 'pump', 'previewGeometryCommand', 'previewFoldIds', 'foldPreviewWindows',
+const functions = ['enqueue', 'pump', 'finishGeometry', 'previewGeometryCommand', 'previewFoldIds', 'foldPreviewWindows',
   'unfoldPreviewWindows', 'minimizeAt', 'restoreStage', 'previewFoldResult', 'finishWorker', 'recordPosition'];
 function body(name) {
   const start = source.indexOf('  function '+name+'(');
@@ -22,9 +22,11 @@ function fixture() {
     previewInteractionRequest:null, previewInteractionStopping:false,
     pendingCloseIds:{}, pendingPreviewFoldIds:{}, previewGeometryStates:{}, previewGeometryDrafts:{},
     snapshot:{settings:{presentation:'previews'}, windows:plain([first,second]), positions:{screen:{'preview:window:first':[120,180,360,1.8]}}},
-    queue:[], runningArgs:[], worker:{running:false}, zoomInFlight:false, controllerCommand:['python3','stash.py'],
+    queue:[], runningArgs:[], worker:{running:false}, geometryInFlight:false, controllerCommand:['python3','stash.py'],
     pendingRefresh:false, runningGeometryReplied:false, closeNotified:false, resetting:false,
-    previewGeometryResult(){throw new Error('Unexpected geometry result')},
+    geometryDeadline:{restart(){},stop(){}},
+    lifecycle:{write(line){calls.push(['geometry',JSON.parse(line)])}},
+    previewGeometryResult(result,args,epoch){calls.push(['result',result,args[1],epoch])},
     screenMonitor(name){return name==='screen' ? {name} : null},
     closeContext(){calls.push(['closeContext']);state.contextOpen=false},
     closeDialog(){calls.push(['closeDialog']);state.dialogKind=''},
@@ -86,7 +88,11 @@ assert.equal(s.minimizeAt(250,300).action,'noop','Repeated minimize must not enq
 // retain their order and the fold then runs as an ordinary serialized action.
 s.previewInteractionRequest=null;s.previewInteractionStopping=false;
 s.pump();assert.equal(s.runningArgs[1],'second');
-s.worker.running=false;s.pump();assert.deepEqual(plain(s.runningArgs),['preview-fold','first']);
+assert.deepEqual(f.calls.at(-1),['geometry',{action:'geometry',id:'second',epoch:2}]);
+s.pump();assert.equal(s.runningArgs[1],'second','Folding bypassed the pending geometry response');
+s.finishGeometry({ready:true});
+assert.deepEqual(f.calls.at(-1),['result',{ready:true},'second',2]);
+f.deferred.shift()();assert.deepEqual(plain(s.runningArgs),['preview-fold','first']);
 s.previewFoldResult({ok:true,action:'preview-fold',ids:['first'],previewFolded:true});
 assert.equal(s.snapshot.windows[0].previewFolded,true);
 assert.deepEqual(plain(s.snapshot.windows[0]),{...first,previewFolded:true});

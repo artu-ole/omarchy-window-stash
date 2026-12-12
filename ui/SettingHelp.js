@@ -37,7 +37,7 @@ var descriptions = {
 
   floatingPreviewSizing: "With Resize directly, drag a side to change proportions or a corner to scale an unlocked preview. Choose Size presets to set one scale for all previews and disable drag resizing.",
   floatingPreviewScale: "Choose a preview width from 50% to 300% of the standard 280 logical pixels. Each preview scales down if needed to fit the screen.",
-  floatingPreviewResizeRate: "Responsive updates the app layout as you reshape the preview. Balanced updates it less often during the drag. On release waits until you let go.",
+  floatingPreviewResizeRate: "Immediate sends the latest size without waiting. Responsive, Balanced and Efficient update about every 32, 80 and 200 ms. On release waits until you let go.",
   floatingPreviewUpdate: "Snapshot keeps a still image. Live on hover updates while the pointer is over the preview. Always live updates whenever the preview is visible. An active interactive preview always updates.",
   floatingPreviewTitles: "Shown adds a title strip with the window name and a close button. Hidden leaves more space for the app.",
   floatingPreviewFrame: "Shown draws a background and border around the miniature. Hidden shows the app content edge to edge.",

@@ -87,8 +87,8 @@ class LifecycleTests(unittest.TestCase):
         with self.keeper.locked():
             return self.keeper._cleanup_locked()
 
-    def test_zoom_ipc_preserves_commands_and_does_not_replay_a_failed_resize(self):
-        hypr = lifecycle.ZoomHyprland()
+    def test_geometry_ipc_preserves_commands_and_does_not_replay_a_failed_resize(self):
+        hypr = lifecycle.GeometryHyprland()
         with patch.dict(os.environ, XDG_RUNTIME_DIR="/run/test", HYPRLAND_INSTANCE_SIGNATURE="session"), \
                 patch.object(lifecycle.socket, "socket") as connect, patch.object(lifecycle.Hyprland, "call") as fallback:
             client = connect.return_value.__enter__.return_value
@@ -107,13 +107,26 @@ class LifecycleTests(unittest.TestCase):
             self.assertEqual(client.sendall.call_count, 4)
             fallback.assert_not_called()
 
+    def test_drag_and_readiness_use_the_running_controller(self):
+        self.keeper.start()
+        message = dict(action='geometry', id=self.ident, epoch=3)
+        with patch.object(self.stash, 'preview_aspect', return_value={'ready': False}) as resize, \
+                patch.object(self.stash, 'preview_geometry', return_value={'ready': True}) as poll:
+            self.keeper.update(dict(message, aspect=2, axis='width'))
+            resize.assert_called_once_with(self.ident, 2, 'width', source_width=None)
+            self.assertEqual(self.events[-1]['result'], {'ready': False})
+            self.keeper.update(message)
+            poll.assert_called_once_with(self.ident)
+            self.assertEqual(self.events[-1], dict(state='geometry', owner=self.keeper.owner, epoch=3,
+                                                   result={'ready': True}))
+
     def test_zoom_uses_current_owner_and_reports_failure_without_ending_the_guardian(self):
         self.keeper.start()
-        message = dict(action='zoom', id=self.ident, aspect=1.6, width=320, epoch=7)
+        message = dict(action='geometry', id=self.ident, aspect=1.6, axis='height', width=320, epoch=7)
         with patch.object(self.stash, 'preview_aspect', side_effect=RuntimeError('Source changed')) as resize:
             self.assertEqual(self.keeper.update(message)['state'], 'active')
             resize.assert_called_once_with(self.ident, 1.6, 'height', source_width=320)
-            self.assertEqual(self.events[-1], dict(state='zoom', owner=self.keeper.owner, epoch=7,
+            self.assertEqual(self.events[-1], dict(state='geometry', owner=self.keeper.owner, epoch=7,
                                                    result=dict(ok=False, error='Source changed')))
             self.make_keeper('generation-two').start()
             self.assertEqual(self.keeper.update(message)['state'], 'superseded')

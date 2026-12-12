@@ -1194,7 +1194,7 @@ assert(neighbor.size.x==1256 and neighbor.size.y==750)
                          ("bubbles", "workspace", "app", "off", 63))
 
     def test_floating_previews_choices_and_invalid_values_are_independent(self):
-        choices = dict(floatingPreviewSizing=("free", "preset"), floatingPreviewResizeRate=("realtime", "balanced", "release"),
+        choices = dict(floatingPreviewSizing=("free", "preset"), floatingPreviewResizeRate=("immediate", "realtime", "balanced", "efficient", "release"),
                        floatingPreviewScale=("50", "75", "100", "125", "150", "175", "200", "250", "300"),
                        floatingPreviewUpdate=("still", "hover", "live"), floatingPreviewTitles=("shown", "hidden"),
                        floatingPreviewFrame=("shown", "hidden"), floatingPreviewLock=("locked", "unlocked"), floatingPreviewOverlap=("prevent", "allow"),

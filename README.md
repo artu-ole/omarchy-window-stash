@@ -171,13 +171,20 @@ Zoom is available in Manual and Always, and on free, unlocked view-only previews
 | `floatingPreviewSizing` | `free` | `free`: drag to resize; `preset`: scale dropdown |
 | `floatingPreviewScale` | `100` | Same nine percentage presets; 100% is 280 logical px wide, bounded by screen area |
 | `floatingPreviewUpdate` | `hover` | `still`: snapshot; `hover`: live on hover; `live`: always live |
-| `floatingPreviewResizeRate` | `realtime` | `realtime`: Responsive; `balanced`: fewer app updates; `release`: reflow on release |
+| `floatingPreviewResizeRate` | `realtime` | `immediate`, `realtime` (Responsive), `balanced`, `efficient`, `release` (On release) |
 | `floatingPreviewTitles` / `floatingPreviewFrame` | `hidden` | `hidden`, `shown`; title/close strip and background/border |
 | `floatingPreviewLock` | `unlocked` | `unlocked`, `locked`; movement and resizing |
 | `floatingPreviewOverlap` | `prevent` | Choose **Allow** under **Layout → Preview overlap** to drag previews over one another. Click an exposed part to bring that preview to the front. |
 
-Responsive/Balanced reshape drags temporarily update snapshots live, then resume
-the saved policy. Minimize over a preview to fold it into an icon. Clicking the
+**Resize updates** controls how often a reshape drag asks the app to change its
+layout. **Immediate** sends the latest size as soon as the controller is free.
+**Responsive**, **Balanced** and **Efficient** group moves over roughly 32, 80
+and 200 ms respectively. These modes temporarily show live frames during the
+drag, then resume the saved capture policy. **On release** waits until you let
+go. Every mode sends the final size immediately on release. Super+scroll stays
+independent of this setting.
+
+Minimize over a preview to fold it into an icon. Clicking the
 icon or using newest/FIFO unfolds it first; the next action restores the window
 without changing stash order. Context-menu and CLI restore skip folding stages.
 App covers fold together; expanded thumbnails fold individually. Folded icons

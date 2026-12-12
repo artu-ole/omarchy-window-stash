@@ -20,7 +20,7 @@ var groups = {
     sizingRows: [
         {key: "floatingPreviewSizing", label: "Resize method", values: ["free", "preset"], labels: ["Resize directly", "Size presets"]},
         {key: "floatingPreviewScale", label: "Preview scale", values: ["50", "75", "100", "125", "150", "175", "200", "250", "300"], labels: ["50%", "75%", "100%", "125%", "150%", "175%", "200%", "250%", "300%"]},
-        {key: "floatingPreviewResizeRate", label: "Resize updates", values: ["realtime", "balanced", "release"], labels: ["Responsive", "Balanced", "On release"]}
+        {key: "floatingPreviewResizeRate", label: "Resize updates", values: ["immediate", "realtime", "balanced", "efficient", "release"], labels: ["Immediate", "Responsive", "Balanced", "Efficient", "On release"]}
     ],
     iconRows: [
         {key: "sizePreset", label: "Icon and dock size", previewLabel: "Folded icon size", values: ["50", "75", "100", "125", "150", "175", "200", "250", "300"], labels: ["50%", "75%", "100% (Default)", "125%", "150%", "175%", "200%", "250%", "300%"]},

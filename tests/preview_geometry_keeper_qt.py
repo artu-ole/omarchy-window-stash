@@ -92,6 +92,7 @@ ShellRoot {
           snapshot={windows:[]};prunePreviewGeometry()
           check(Object.keys(previewGeometryStates).length===0 && Object.keys(previewGeometryDrafts).length===0,"Removed windows retained resize ownership")
           snapshot={windows:[{id:"first",phase:"stashed"}],settings:{floatingPreviewResizeRate:"realtime"}}
+          check(previewResizeCadence()===32,"Responsive cadence changed")
           previewGeometryWatchers={};queue=[];dispatched=0;moveCount=0;pointerMoving=true
         } else if(root.phase===5) {
           if(moveCount<30) return
@@ -101,7 +102,7 @@ ShellRoot {
           check(queue.length===1 && queue[0][2]==="4.1","Responsive release lost its final target")
           dispatched=0;queue=[];snapshot.settings={floatingPreviewResizeRate:"balanced"}
           snapshot={windows:snapshot.windows,settings:snapshot.settings}
-          check(previewResizeCadence()===60,"Balanced cadence did not retain its lower update rate")
+          check(previewResizeCadence()===80,"Balanced cadence did not retain its lower update rate")
           moveCount=0;pointerMoving=true
         } else if(root.phase===6) {
           if(moveCount<30) return
@@ -129,6 +130,25 @@ ShellRoot {
           check(queue.length===1 && queue[0][1]==="second" && !!previewGeometryDrafts.first,"Finalizing a second source did not keep the first source's latest draft")
         } else if(root.phase===9) {
           check(queue.length===2 && queue[1][1]==="first","Finalizing another source stopped the pending Balanced cadence timer")
+          snapshot={windows:snapshot.windows,settings:{floatingPreviewResizeRate:"efficient"}}
+          check(previewResizeCadence()===200,"Efficient cadence changed")
+          queue=[];dispatched=0
+          requestPreviewAspect("first",2,"width",false)
+          requestPreviewAspect("first",2.5,"width",false)
+          check(previewGeometryFlush.running && !dispatched,"Efficient skipped its interval")
+          ticks=0
+        } else if(root.phase===10) {
+          if(!dispatched && ++ticks<5) return
+          check(dispatched===1 && queue[0][2]==="2.5","Efficient did not send the latest target")
+          snapshot={windows:snapshot.windows,settings:{floatingPreviewResizeRate:"immediate"}}
+          queue=[];dispatched=0
+          requestPreviewAspect("first",2,"width",false)
+          check(dispatched===1 && !previewGeometryFlush.running,"Immediate waited for a timer")
+          runningArgs=queue[0];queue=[];geometryInFlight=true
+          for(let i=1;i<=20;i++) requestPreviewAspect("first",2+i/10,"width",false)
+          check(queue.length===1 && Number(queue[0][2])===4,"Immediate queued outdated targets")
+          requestPreviewAspect("first",4.4,"width",true)
+          check(queue.length===1 && queue[0][2]==="4.4" && !previewGeometryState("first").dragging,"Immediate lost its release")
           console.log("PREVIEW_GEOMETRY_KEEPER_QT_PASS");Qt.quit()
         }
         root.phase++
@@ -144,4 +164,4 @@ ShellRoot {
     output=result.stdout+result.stderr
     assert result.returncode==0 and 'PREVIEW_GEOMETRY_KEEPER_QT_PASS' in output,output
     assert not any(message in output for message in ('Binding loop','ReferenceError','TypeError','Cannot assign','Cannot read')),output
-    print('Qt preview geometry: sustained Responsive/Balanced throttling, release-only updates, bounded latest-only drafts, immediate final target, asynchronous readiness and stale-frame input gates passed')
+    print('Qt preview geometry: immediate, timed and release-only updates, latest-only drafts, final targets, asynchronous readiness and stale-frame input gates passed')

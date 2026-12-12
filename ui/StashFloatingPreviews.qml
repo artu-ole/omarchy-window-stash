@@ -714,9 +714,9 @@ Item {
         if(!record || origin.recordId!==record.id) {shapeAnchor=null;previews.scheduleLayout();return}
         world.add(key,x,y,width,height);registered=true
         world.freeze(key,previews.blocked || previews.config.floatingPreviewLock==="locked" || card.interactionBusy || card.resizeResumePending)
-        previews.save(card)
         if(reshape) previews.requestShape(card,aspectOverride,origin.axis,true)
         else shapeAnchor=null
+        previews.save(card)
         previews.scheduleLayout()
       }
       onResizeCanceled: {

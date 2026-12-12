@@ -52,7 +52,7 @@ CHOICES = dict(presentation=("dock", "bubbles", "floating", "previews"), scope=(
                hoverPreview=("off", "still", "live"), livePreviewCompatibility=("standard", "enhanced"), previewSize=("small", "medium", "large"),
                previewPlacement=("auto", "above", "below", "left", "right"), previewTitles=("shown", "hidden"),
                previewDelay=range(1501), previewHideDelay=range(1001),
-               floatingPreviewSizing=("free", "preset"), floatingPreviewResizeRate=("realtime", "balanced", "release"),
+               floatingPreviewSizing=("free", "preset"), floatingPreviewResizeRate=("immediate", "realtime", "balanced", "efficient", "release"),
                floatingPreviewScale=("50", "75", "100", "125", "150", "175", "200", "250", "300"),
                floatingPreviewUpdate=("still", "hover", "live"), floatingPreviewTitles=("shown", "hidden"),
                floatingPreviewFrame=("shown", "hidden"), floatingPreviewLock=("locked", "unlocked"), floatingPreviewOverlap=("prevent", "allow"),
@@ -340,7 +340,7 @@ class Hyprland:
                     raise RuntimeError('Preview fullscreen is still finishing. The window remains stashed; try Restore again.') from error
                 time.sleep(.05)
 
-    def preview_geometry(self, record, size=None, expected_size=None, resizing=False, zoom=False):
+    def preview_geometry(self, record, size=None, expected_size=None, resizing=False):
         """Read or resize one private source in a single guarded transaction."""
         payload = '{'+','.join(key+'='+lua(value) for key, value in dict(
             id=record['id'], address=record['address'], pid=record['pid'],
@@ -377,7 +377,7 @@ class Hyprland:
         code += (r'''local function quote(value) return '"'..tostring(value or ""):gsub('[%z\1-\31\\"]',function(c) return string.format('\\u%04x',string.byte(c)) end)..'"' end
 local geometry=nil
 if api and type(api.source_geometry)=="function" then
- local err; geometry,err=api.source_geometry('''+payload+','+lua(zoom and size is not None)+r'''); assert(type(geometry)=="table",err or "Could not read source geometry")
+ local err; geometry,err=api.source_geometry('''+payload+','+lua(size is not None)+r'''); assert(type(geometry)=="table",err or "Could not read source geometry")
 elseif type(info)=="table" and type(info.capabilities)=="table" and info.capabilities.sourceGeometry==true then
  error("Reload preview support in Window Stash Settings before resizing previews")
 end
@@ -687,7 +687,7 @@ class Stash:
                 record['previewResized'] = True
                 self.save()
             identity['previewResized'] = True
-            result = self.hypr.preview_geometry(identity, requested, expected_size=before['size'], zoom=source_width is not None)
+            result = self.hypr.preview_geometry(identity, requested, expected_size=before['size'])
         else:
             result = before
         if settle and not result['nativeRequired']:

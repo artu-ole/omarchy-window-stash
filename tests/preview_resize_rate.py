@@ -27,6 +27,7 @@ from stash import SPECIAL
 
 
 SETTING = 'floatingPreviewResizeRate'
+RATES = ('immediate', 'realtime', 'balanced', 'efficient', 'release')
 
 
 def continuous_drag(session, record, log, edge='right', distance=160, duration=1.1):
@@ -136,7 +137,7 @@ def settings(session):
                        stderr=subprocess.DEVNULL)
         session.keys('-k', 'Escape')
         wait(lambda: not choice(session, SETTING)['open'], 'Inspection popup did not dismiss')
-    for value in ('balanced', 'release', 'realtime'):
+    for value in (*RATES, 'realtime'):
         dropdown(session, SETTING, value)
         wait(lambda: command('list')['settings'][SETTING] == value, 'The visible resize-update selector did not persist '+value)
     dropdown(session, 'floatingPreviewSizing', 'preset')
@@ -145,7 +146,7 @@ def settings(session):
     assert choice(session, SETTING)['visible'], 'Returning to Free sizing did not restore its update preference'
     assert command('list')['settings'][SETTING] == 'realtime', 'Hiding the selector changed its saved value'
     shell('dismiss')
-    print('PASS native resize-update selector saves all three presets, stays reachable through scrolling and follows Free/Preset visibility', flush=True)
+    print('PASS native resize-update selector saves every mode, stays reachable through scrolling and follows Free/Preset visibility', flush=True)
 
 
 @desktop_test('Isolated continuous preview-resize cadence')
@@ -168,10 +169,10 @@ def main(settings_only=False, cadence_only=False):
                                    livePreviewCompatibility='enhanced', hoverPreview='off', animations='off').items():
                 configure(key, value)
             if not settings_only:
-                results = [case(session, directory, rate, index) for index, rate in enumerate(('realtime', 'balanced', 'release'))]
+                results = [case(session, directory, rate, index) for index, rate in enumerate(RATES)]
                 # A quick vertical drag must still flush its last target on release,
                 # even if the scheduler's next interval has not fired.
-                results.append(case(session, directory, 'realtime', 3, duration=.09, edge='bottom'))
+                results.append(case(session, directory, 'realtime', len(RATES), duration=.09, edge='bottom'))
                 print('PASS continuous pointer motion updates the app before release; release-only and rapid final flush preserve fresh frames and exact original geometry', flush=True)
                 print('Resize cadence measurements:', json.dumps(results), flush=True)
             if not cadence_only:
