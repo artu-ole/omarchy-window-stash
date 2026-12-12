@@ -106,7 +106,7 @@ class InteractionTests(unittest.TestCase):
 
     def test_defaults_are_explicit_opt_in_and_invalid_values_fall_back(self):
         expected = dict(floatingPreviewInteraction='off',floatingPreviewActivation='explicit',
-                        floatingPreviewKeyboard='mouse',floatingPreviewInteractionFps='60',floatingPreviewControls='hover',
+                        floatingPreviewKeyboard='mouse',floatingPreviewInteractionFps='monitor',floatingPreviewControls='hover',
                         floatingPreviewFullscreen='preview',floatingPreviewInteractionResize='off',
                         floatingPreviewExitShortcut='CTRL + ALT + Escape')
         self.assertEqual({key:DEFAULTS[key] for key in expected},expected)
@@ -116,11 +116,14 @@ class InteractionTests(unittest.TestCase):
     def test_requests_have_one_exact_id_bounded_numbers_and_control_regions(self):
         self.assertEqual(request(None),None)
         self.assertEqual(request(target()),target())
+        for rate in ('monitor', 'uncapped', 30, 60):
+            self.assertEqual(request(target(fps=rate))['fps'],rate)
+        self.assertEqual(request({k:v for k,v in target().items() if k != 'fps'})['fps'],'monitor')
         legacy = target();del legacy['fullscreen']
         self.assertEqual(request(legacy)['fullscreen'],'preview')
         invalid = [[], {}, target(id='../'+IDENT),target(serial=True),target(serial=-1),target(serial=2147483648),
                    target(monitor=''),target(monitor='HEADLESS-1\n'),target(keyboard=1),target(fps='60'),
-                   target(fps=120),target(fullscreen=True),target(fullscreen='fullscreen'),target(fullscreen=None),
+                   target(fps=120),target(fps=30.0),target(fps='auto'),target(fullscreen=True),target(fullscreen='fullscreen'),target(fullscreen=None),
                    target(extra='unrecognized'),target(excludeRects=[target()['rect']]*17)]
         for number in (True,float('nan'),float('inf'),-1,0,32769):
             invalid.append(target(rect=dict(x=0,y=0,width=number,height=200)))
@@ -142,7 +145,7 @@ class InteractionTests(unittest.TestCase):
         self.assertEqual(self.keeper.sync(target())['state'],'active')
         update = self.bridge.calls[-1]
         self.assertEqual(update[2],dict(id=IDENT,address='0x123',pid=42,stable_id='18000001',tag='window-stash-'+IDENT))
-        self.assertEqual(update[3],dict(target(),exitShortcut=dict(modmask=12,key='Escape'),requireSourceGeometry=False))
+        self.assertEqual(update[3],dict(target(fps='monitor'),exitShortcut=dict(modmask=12,key='Escape'),requireSourceGeometry=False))
         self.assertEqual([call[0] for call in self.bridge.calls],['ensure','update'])
         self.assertEqual(self.stash.settings()['livePreviewCompatibility'],'standard')
 
@@ -677,6 +680,10 @@ class InteractionTests(unittest.TestCase):
         self.assertEqual(value['clientActivationEvents'],2);self.assertEqual(value['pointerActivationAcknowledgements'],2)
         self.assertEqual(value['keyboardActivationAcknowledgements'],1)
         self.assertEqual(value['pointerActivationRemainingMs'],0)
+        self.assertEqual(value['fps'],60)
+        for rate in ('monitor', 'uncapped'):
+            result = subprocess.run(['lua','-'],input=source.replace('fps=60', 'fps='+lua(rate)),text=True,capture_output=True,check=True)
+            self.assertEqual(json.loads(result.stdout)['fps'],rate)
         self.assertEqual(value['reason'],reason);self.assertEqual(value['heldButtons'],2)
         self.assertEqual(value['rect'],dict(x=-200,y=50,width=300,height=200))
 

@@ -273,7 +273,8 @@ std::optional<DragFeedback> dragFeedback;
         functions='\n'.join(production_function(result,name) for result,name in names)
         with tempfile.TemporaryDirectory(prefix='stash-drag-drop-native-') as temporary:
             test_source=Path(temporary)/'test.cpp';binary=Path(temporary)/'test'
-            test_source.write_text(PRELUDE+structures+state+functions+CALLER)
+            rate=re.search(r'^enum class FrameRate \{[^}]+\};',source,re.M)[0]
+            test_source.write_text(PRELUDE+rate+'\n'+structures+state+functions+CALLER)
             compiled=subprocess.run(['c++','-std=c++20','-O1','-g','-fsanitize=address','-fno-omit-frame-pointer',
                                      '-Wall','-Wextra','-Werror',str(test_source),'-o',str(binary)],
                                     capture_output=True,text=True,timeout=40)

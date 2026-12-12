@@ -31,6 +31,7 @@
 #include <hyprland/src/managers/SessionLockManager.hpp>
 #include <hyprland/src/managers/input/InputManager.hpp>
 #include <hyprland/src/managers/eventLoop/EventLoopManager.hpp>
+#include <hyprland/src/managers/screenshare/ScreenshareManager.hpp>
 #include <hyprland/src/output/Monitor.hpp>
 #include <hyprland/src/protocols/XDGShell.hpp>
 #include <hyprland/src/protocols/PointerConstraints.hpp>
@@ -76,7 +77,8 @@ using Desktop::View::CWindow;
 using Clock = std::chrono::steady_clock;
 constexpr auto LEASE_TIME = std::chrono::milliseconds(2500);
 constexpr auto HANDOFF_TIME = std::chrono::seconds(5);
-constexpr auto FRAME_TIME = std::chrono::milliseconds(66);
+constexpr auto FRAME_TIME = std::chrono::nanoseconds(1'000'000'000 / 15);
+enum class FrameRate { Monitor, Uncapped, Fps30 = 30, Fps60 = 60 };
 constexpr auto WORKSPACE = "special:window-stash";
 constexpr auto LUA_NAMESPACE = "window_stash_preview";
 constexpr size_t MAX_OWNERS = 32;
@@ -116,7 +118,7 @@ struct DragTarget {
 struct InputPolicy {
     bool keyboard = false;
     bool constrainFullscreen = true;
-    int fps = 60;
+    FrameRate fps = FrameRate::Monitor;
     xkb_keysym_t exitSymbol = XKB_KEY_NoSymbol;
     uint32_t exitModifiers = 0;
     bool followPointer = false;
@@ -159,7 +161,11 @@ struct Interaction {
     std::vector<CBox> excludeRects;
     PHLMONITORREF monitor;
     Clock::time_point expires;
-    int fps = 60;
+    FrameRate fps = FrameRate::Monitor;
+    CHyprSignalListener outputFrame;
+    Clock::time_point lastOutputFrame{};
+    Clock::time_point lastCapture{};
+    Clock::time_point lastSynthetic{};
     WP<CWLSurfaceResource> grab;
     Vector2D grabOffset;
     Vector2D lastLocal;
@@ -288,11 +294,12 @@ bool popupsSupported = false;
 CWindow* captureWindow = nullptr;
 #endif
 uint64_t popupFrames = 0;
-std::unordered_map<CWindow*, Clock::time_point> lastFeedback;
 bool keyboardSupported = false;
 bool changingKeyboardFocus = false;
 std::string keyboardError;
-SP<CEventLoopTimer> frameTimer;
+SP<CEventLoopTimer> frameTimer, interactionTimer;
+Clock::time_point interactionDeadline{};
+Clock::duration interactionInterval{};
 std::unordered_map<std::string, Lease> owners;
 std::unordered_map<CWindow*, Identity> active;
 uint64_t frames = 0;
@@ -2670,6 +2677,131 @@ void naturalSuspension(const Identity& identity) {
         window->setSuspended(window->isHidden() || !window->m_workspace || !BridgeView::visible(window->m_workspace));
 }
 
+void presentWindow(const PHLWINDOW& window, const PHLMONITOR& monitor) {
+    if (!window || !monitor || !leased(window.get()) || !window->wlSurface() || !window->wlSurface()->resource())
+        return;
+    // Protocol callbacks can be reentrant. Recheck the lease on every surface.
+    const auto feedback = [&](SP<CWLSurfaceResource> surface, const Vector2D&, void*) {
+        if (!leased(window.get()))
+            return;
+        surface->m_stateQueue.unlockFirst(LOCK_REASON_FENCE | LOCK_REASON_FIFO | LOCK_REASON_TIMER);
+        // Capture itself can already have acknowledged this commit.
+        if (!surface->m_current.presentationFeedbacks.empty())
+            surface->presentFeedback(Time::steadyNow(), monitor, true);
+        else if (!surface->m_current.callbacks.empty())
+            surface->frame(Time::steadyNow());
+    };
+    window->wlSurface()->resource()->breadthfirst(feedback, nullptr);
+    // XDG popups are independent of the source's wl_subsurface tree.
+    if (interaction && interaction->identity.window == window && BridgeView::popups(window)) {
+        BridgeView::popups(window)->breadthfirst([&](SP<Desktop::View::CPopup> popup, void*) {
+            if (!popup || !BridgeView::mappedPopup(popup) || !popup->wlSurface() || !popup->wlSurface()->resource())
+                return;
+            popup->wlSurface()->resource()->breadthfirst(feedback, nullptr);
+            ++popupFrames;
+        }, nullptr);
+    }
+    ++frames;
+}
+
+// Hyprland also emits layoutChanged on a refresh-only modeset, sometimes
+// twice. Keep input only when every output still maps the same rectangles.
+struct OutputLayout {
+    PHLMONITORREF output, mirror;
+    CBox bounds, usable;
+    Vector2D pixels;
+    float scale;
+    wl_output_transform transform;
+    bool powered;
+    bool operator==(const OutputLayout&) const = default;
+};
+
+std::vector<OutputLayout> outputLayout() {
+    std::vector<OutputLayout> layout;
+    for (const auto& m : State::monitorState()->monitors())
+        layout.push_back({m, m->m_mirrorOf, m->logicalBox(), m->logicalBoxMinusReserved(),
+                          m->m_pixelSize, m->m_scale, m->m_transform, m->m_dpmsStatus});
+    return layout;
+}
+
+Clock::duration framePeriod(double hz) {
+    const auto period = std::chrono::duration<double>(1.0 / (std::isfinite(hz) && hz >= 1 ? hz : 60));
+    return std::chrono::round<Clock::duration>(period);
+}
+
+Clock::time_point captureDeadline(Clock::duration interval) {
+    // A standalone capture already gives the hidden client frame callbacks.
+    // Allow two missed output slots. Service fences and independent popups
+    // at least at the normal lease cadence even under continuous capture.
+    if (interaction->lastCapture == Clock::time_point{})
+        return {};
+    return std::min(interaction->lastCapture + 3 * interval, interaction->lastSynthetic + FRAME_TIME);
+}
+
+bool sourceCapturePending(const PHLWINDOW& window, const PHLMONITOR& source) {
+#if STASH_HYPRLAND_057
+    return Screenshare::mgr()->outputCopyFBState(source).pendingWindowFrames > 0;
+#else
+    // Older Hyprland only reports pending monitor/region copies. A pending
+    // callback belongs to this exact verified hidden source.
+    const auto surface = window->wlSurface() ? window->wlSurface()->resource() : nullptr;
+    return surface && (!surface->m_current.callbacks.empty() || !surface->m_current.presentationFeedbacks.empty());
+#endif
+}
+
+void presentInteraction(const PHLMONITOR& output, Clock::duration interval) {
+    const auto window = interaction->identity.window.lock();
+    if (!window || !output)
+        return;
+    const auto source = window->m_monitor.lock();
+    const auto now = Clock::now();
+    if (source == output && (interaction->fps == FrameRate::Monitor || interaction->fps == FrameRate::Uncapped)
+        && now < captureDeadline(interval))
+        return;
+    interaction->lastSynthetic = now;
+    if (source && source != output && source->m_dpmsStatus && State::monitorState()->contains(source)
+        && sourceCapturePending(window, source)) {
+        // Hyprland copies window buffers on the source output's commit, even
+        // when all the visible preview damage belongs to another display.
+        source->scheduleFrame(Aquamarine::IOutput::AQ_SCHEDULE_NEEDS_FRAME);
+    }
+    presentWindow(window, output);
+}
+
+void scheduleInteractionFrames() {
+    if (!interactionTimer)
+        return;
+    const auto monitor = interaction ? interaction->monitor.lock() : nullptr;
+    if (!monitor || interaction->fps == FrameRate::Uncapped) {
+        if (interactionTimer->armed())
+            interactionTimer->updateTimeout(std::nullopt);
+        interactionInterval = {};
+        if (monitor && !interaction->outputFrame) {
+            interaction->outputFrame = Event::bus()->m_events.render.preChecks.listen([](PHLMONITOR output) {
+                if (interaction && interaction->fps == FrameRate::Uncapped && interaction->monitor.lock() == output && validateInteraction()) {
+                    interaction->lastOutputFrame = Clock::now();
+                    presentInteraction(output, framePeriod(output->m_refreshRate));
+                }
+            });
+            monitor->scheduleFrame();
+        }
+        return;
+    }
+    interaction->outputFrame.reset();
+    const double hz = interaction->fps == FrameRate::Monitor ? monitor->m_refreshRate : static_cast<int>(interaction->fps);
+    const auto interval = framePeriod(hz);
+    if (!interactionTimer->armed() || interval != interactionInterval) {
+        const auto now = Clock::now();
+        if (interval != interactionInterval || interactionDeadline + interval <= now)
+            interactionDeadline = now;
+        interactionInterval = interval;
+        interactionDeadline += interval;
+        if (interaction->fps == FrameRate::Monitor)
+            interactionDeadline = std::max(interactionDeadline, captureDeadline(interval));
+        interactionTimer->updateTimeout(interactionDeadline - now);
+    }
+}
+
 void synchronize() {
     synchronizeDrag();
     if (alwaysHover && !dragTargetOwners.contains(alwaysHover->owner))
@@ -2724,23 +2856,23 @@ void synchronize() {
     for (const auto& [window, identity] : previous)
         if (!active.contains(window))
             naturalSuspension(identity);
-    std::erase_if(lastFeedback, [](const auto& entry) { return !active.contains(entry.first); });
     for (const auto& [window, identity] : active)
         window->setSuspended(false);
+    scheduleInteractionFrames();
     if (frameTimer) {
         const bool pendingDesktop = std::any_of(endedInteractions.begin(), endedInteractions.end(), pendingDesktopFullscreen);
-        const auto desired = interaction ? std::chrono::milliseconds((1000 + interaction->fps - 1) / interaction->fps)
-            : active.empty() && (!fullscreenWindows.empty() || !fullscreenTransitions.empty()) ? std::chrono::milliseconds(500) : FRAME_TIME;
+        const auto desired = active.empty() && (!fullscreenWindows.empty() || !fullscreenTransitions.empty()) ? std::chrono::milliseconds(500) : FRAME_TIME;
         if (owners.empty() && !interaction && fullscreenWindows.empty() && fullscreenTransitions.empty() && !pendingDesktop
-            && dragTargetOwners.empty() && !dragSource && !dragDestination && !dragFeedback)
-            frameTimer->updateTimeout(std::nullopt);
-        else if (!frameTimer->armed() || frameTimer->passed() || desired != frameInterval)
+            && dragTargetOwners.empty() && !dragSource && !dragDestination && !dragFeedback) {
+            if (frameTimer->armed())
+                frameTimer->updateTimeout(std::nullopt);
+        } else if (!frameTimer->armed() || desired != frameInterval)
             frameTimer->updateTimeout(desired);
         frameInterval = desired;
     }
 }
 
-void frame() {
+void recheckPointer() {
     // Hyprland caches the last motion that passed its cancellation hook. A
     // return to that exact pixel during a routed drag can be skipped before
     // our listener runs. Recheck only when the physical pointer actually moved.
@@ -2749,55 +2881,37 @@ void frame() {
         routedPointer.reset();
         g_pInputManager->simulateMouseMovement();
     }
+}
+
+void interactionFrame() {
+    recheckPointer();
+    if (!validateInteraction())
+        return;
+    if (interaction->fps != FrameRate::Uncapped)
+        presentInteraction(interaction->monitor.lock(), interactionInterval);
+    scheduleInteractionFrames();
+}
+
+void frame() {
+    recheckPointer();
     synchronize();
-    // Protocol callbacks can be reentrant. Keep independent identities and
-    // strong window handles while servicing their surface trees.
-    std::vector<Identity> snapshot;
+    // Protocol callbacks may synchronously release or replace leases.
+    std::vector<PHLWINDOW> snapshot;
     snapshot.reserve(active.size());
-    for (const auto& [window, identity] : active)
-        snapshot.emplace_back(identity);
-    for (const auto& identity : snapshot) {
-        const auto window = identity.window.lock();
-        if (!window || !leased(window.get()))
+    for (const auto& [raw, identity] : active)
+        if (const auto window = identity.window.lock())
+            snapshot.emplace_back(window);
+    for (const auto& window : snapshot) {
+        if (interaction && interaction->identity.window == window) {
+            // A quiescent output may have stopped rendering before the hidden
+            // client requested its next callback. Wake it on the lease timer.
+            if (interaction->fps == FrameRate::Uncapped && Clock::now() - interaction->lastOutputFrame >= FRAME_TIME) {
+                if (const auto monitor = interaction->monitor.lock())
+                    monitor->scheduleFrame();
+            }
             continue;
-        const auto now = Clock::now();
-        const auto interval = interaction && interaction->identity.id == identity.id
-            ? std::chrono::milliseconds((1000 + interaction->fps - 1) / interaction->fps) : FRAME_TIME;
-        const auto previous = lastFeedback.find(window.get());
-        if (previous != lastFeedback.end() && now - previous->second < interval)
-            continue;
-        lastFeedback[window.get()] = now;
-        if (!window->wlSurface() || !window->wlSurface()->resource())
-            continue;
-        const auto monitor = window->m_monitor.lock();
-        if (!monitor)
-            continue;
-        // Same bounded frame-feedback path as Hyprland's render_unfocused,
-        // without installing or overriding the user's rendering properties.
-        window->wlSurface()->resource()->breadthfirst(
-            [&monitor, &window](SP<CWLSurfaceResource> surface, const Vector2D&, void*) {
-                if (!leased(window.get()))
-                    return;
-                surface->m_stateQueue.unlockFirst(LOCK_REASON_FENCE | LOCK_REASON_FIFO | LOCK_REASON_TIMER);
-                surface->presentFeedback(Time::steadyNow(), monitor, true);
-            }, nullptr);
-        // XDG popups are independent surface trees, not wl_subsurfaces of the
-        // source. They need their own feedback while an interactive capture is
-        // rendering them, even though their real workspace stays hidden.
-        if (interaction && interaction->identity.id == identity.id && BridgeView::popups(window)) {
-            BridgeView::popups(window)->breadthfirst([&window, &monitor](SP<Desktop::View::CPopup> popup, void*) {
-                if (!popup || !BridgeView::mappedPopup(popup) || !popup->wlSurface() || !popup->wlSurface()->resource())
-                    return;
-                popup->wlSurface()->resource()->breadthfirst([&window, &monitor](SP<CWLSurfaceResource> surface, const Vector2D&, void*) {
-                    if (!leased(window.get()))
-                        return;
-                    surface->m_stateQueue.unlockFirst(LOCK_REASON_FENCE | LOCK_REASON_FIFO | LOCK_REASON_TIMER);
-                    surface->presentFeedback(Time::steadyNow(), monitor, true);
-                }, nullptr);
-                ++popupFrames;
-            }, nullptr);
         }
-        ++frames;
+        presentWindow(window, window->m_monitor.lock());
     }
 }
 
@@ -3000,7 +3114,10 @@ void interactionDetails(lua_State* state, const std::string& owner) {
         field(state, "owner", interaction->owner);
         field(state, "id", interaction->identity.id);
         field(state, "reason", "active");
-        field(state, "fps", interaction->fps);
+        if (interaction->fps == FrameRate::Monitor || interaction->fps == FrameRate::Uncapped)
+            field(state, "fps", interaction->fps == FrameRate::Monitor ? "monitor" : "uncapped");
+        else
+            field(state, "fps", static_cast<int>(interaction->fps));
         field(state, "heldButtons", interaction->buttons.size());
         field(state, "motionEvents", interaction->motionEvents);
         field(state, "buttonEvents", interaction->buttonEvents);
@@ -3129,9 +3246,16 @@ InputPolicy readInputPolicy(lua_State* state, int table) {
     if (constrainFullscreen && !constrainedFullscreenSupported)
         throw std::invalid_argument("Constrained fullscreen is unavailable: " + fullscreenError);
     lua_getfield(state, table, "fps");
-    if (!lua_isinteger(state, -1) || (lua_tointeger(state, -1) != 30 && lua_tointeger(state, -1) != 60))
-        throw std::invalid_argument("Interaction FPS must be 30 or 60");
-    const int fps = lua_tointeger(state, -1);
+    FrameRate fps = FrameRate::Monitor;
+    if (lua_isinteger(state, -1) && (lua_tointeger(state, -1) == 30 || lua_tointeger(state, -1) == 60))
+        fps = static_cast<FrameRate>(lua_tointeger(state, -1));
+    else if (!lua_isnil(state, -1)) {
+        const auto value = lua_type(state, -1) == LUA_TSTRING ? stringAt(state, -1) : std::string{};
+        if (value == "uncapped")
+            fps = FrameRate::Uncapped;
+        else if (value != "monitor")
+            throw std::invalid_argument("Interaction FPS must be monitor, uncapped, 30 or 60");
+    }
     lua_pop(state, 1);
     xkb_keysym_t exitSymbol = XKB_KEY_NoSymbol;
     uint32_t exitModifiers = 0;
@@ -3385,6 +3509,8 @@ int interactionUpdate(lua_State* state) {
             startInteraction(identity, owner, policy);
         interaction->rect = rect;
         interaction->excludeRects = std::move(excluded);
+        if (interaction->monitor != monitor)
+            interaction->lastCapture = {};
         interaction->monitor = monitor;
         interaction->fps = policy.fps;
         interaction->exitSymbol = policy.exitSymbol;
@@ -3574,7 +3700,7 @@ int status(lua_State* state) {
     field(state, "owners", owners.size());
     field(state, "windows", active.size());
     field(state, "leaseTimeout", LEASE_TIME.count());
-    field(state, "frameInterval", frameInterval.count());
+    numberField(state, "frameInterval", std::chrono::duration<double, std::milli>(interaction ? interactionInterval : frameInterval).count());
     field(state, "frames", frames);
     field(state, "preventedSuspends", preventedSuspends);
     field(state, "popupFrames", popupFrames);
@@ -3600,6 +3726,7 @@ int status(lua_State* state) {
     lua_setfield(state, -2, "interaction");
     lua_newtable(state);
     booleanField(state, "pointer", handoffSupported);
+    booleanField(state, "monitorFramePacing", true);
     booleanField(state, "keyboard", keyboardSupported);
     booleanField(state, "exitShortcut", keybindHook != nullptr);
     booleanField(state, "popups", popupsSupported);
@@ -3756,8 +3883,11 @@ void renderWindow(Render::IHyprRenderer* renderer, Render::CRenderContext& conte
     // Workspace-scene selection includes mapped, non-inert popups even when
     // their window is hidden. Scope that choice to the interactive capture.
     auto capture = presentation;
-    if (standalone && popupsSupported && interaction && sameWindow(interaction->identity, window.get(), true))
+    if (standalone && popupsSupported && interaction && sameWindow(interaction->identity, window.get(), true)) {
         capture.workspaceScene = true;
+        if (interaction->monitor == monitor && !context.m_blockSurfaceFeedback)
+            interaction->lastCapture = time;
+    }
     using Original = decltype(&renderWindow);
     reinterpret_cast<Original>(renderWindowHook->m_original)(renderer, context, window, monitor, capture, time,
                                                               decorate, mode, ignorePosition, standalone);
@@ -3777,8 +3907,11 @@ void renderWindow(Render::IHyprRenderer* renderer, PHLWINDOW window, PHLMONITOR 
         CWindow* previous;
         ~CaptureScope() { captureWindow = previous; }
     } scope{captureWindow};
-    if (standalone && popupsSupported && interaction && sameWindow(interaction->identity, window.get(), true))
+    if (standalone && popupsSupported && interaction && sameWindow(interaction->identity, window.get(), true)) {
         captureWindow = window.get();
+        if (interaction->monitor == monitor && !renderer->m_bBlockSurfaceFeedback)
+            interaction->lastCapture = time;
+    }
     using Original = void (*)(Render::IHyprRenderer*, PHLWINDOW, PHLMONITOR, const Time::steady_tp&, bool, Render::eRenderPassMode, bool, bool);
     reinterpret_cast<Original>(renderWindowHook->m_original)(renderer, window, monitor, time, decorate, mode, ignorePosition, standalone);
 }
@@ -4012,11 +4145,24 @@ APICALL EXPORT PLUGIN_DESCRIPTION_INFO PLUGIN_INIT(HANDLE plugin) {
     windowOpenListener = Event::bus()->m_events.window.openEarly.listen(windowOpened);
     fullscreenListener = Event::bus()->m_events.window.fullscreen.listen(fullscreenChanged);
     lockListener = g_pSessionLockManager->m_events.lock.listen([] { cancelPreviewDrag(); dragTargetOwners.clear(); cancelSuperClick(); endInteraction("locked", false); });
-    monitorListener = Event::bus()->m_events.monitor.layoutChanged.listen([] { cancelPreviewDrag(); dragTargetOwners.clear(); cancelSuperClick(); endInteraction("display-changed"); });
+    monitorListener = Event::bus()->m_events.monitor.layoutChanged.listen([layout = outputLayout()]() mutable {
+        auto updated = outputLayout();
+        if (updated != layout) {
+            layout = std::move(updated);
+            cancelPreviewDrag();
+            dragTargetOwners.clear();
+            cancelSuperClick();
+            endInteraction("display-changed");
+        }
+        synchronize();
+    });
     workspaceListener = Event::bus()->m_events.workspace.active.listen([](PHLWORKSPACE) { cancelPreviewDrag(); dragTargetOwners.clear(); cancelSuperClick(); endInteraction("workspace-changed"); });
     frameTimer = makeShared<CEventLoopTimer>(std::nullopt,
         [](SP<CEventLoopTimer>, void*) { frame(); }, nullptr);
     g_pEventLoopManager->addTimer(frameTimer);
+    interactionTimer = makeShared<CEventLoopTimer>(std::nullopt,
+        [](SP<CEventLoopTimer>, void*) { interactionFrame(); }, nullptr);
+    g_pEventLoopManager->addTimer(interactionTimer);
     return {"window-stash-preview", "Scoped rendering for visible Window Stash live previews", "artu-ole", STASH_BRIDGE_VERSION};
 }
 
@@ -4059,6 +4205,11 @@ APICALL EXPORT void PLUGIN_EXIT() {
         frameTimer->cancel();
         g_pEventLoopManager->removeTimer(frameTimer);
         frameTimer.reset();
+    }
+    if (interactionTimer) {
+        interactionTimer->cancel();
+        g_pEventLoopManager->removeTimer(interactionTimer);
+        interactionTimer.reset();
     }
     // Hyprland removes the hook and Lua callbacks after this function returns.
 }

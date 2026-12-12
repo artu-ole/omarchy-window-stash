@@ -40,6 +40,10 @@ assert.equal(model.enabled(always), true);
 assert.equal(model.request(1,'window','DP-2','card',image,[],always),null);
 const keyboard = plain(model.request(8,'window','DP-2','card',image,[],{...settings,floatingPreviewKeyboard:'click',floatingPreviewInteractionFps:'30'}));
 assert.equal(keyboard.keyboard,true);assert.equal(keyboard.fps,30);
+for (const [saved,wire] of [[undefined,'monitor'],['monitor','monitor'],['uncapped','uncapped'],['60',60]]) {
+  const request=model.request(8,'window','DP-2','card',image,[],{...settings,floatingPreviewInteractionFps:saved});
+  assert.equal(model.wire(request).fps,wire);
+}
 assert.equal(plain(model.request(8,'window','DP-2','card',image,[],{...settings,floatingPreviewFullscreen:'desktop'})).fullscreen,'desktop');
 assert.equal(plain(model.request(8,'window','DP-2','card',image,[],{...settings,floatingPreviewFullscreen:'invalid'})).fullscreen,'preview');
 assert.equal(plain(model.request(9,'window','DP-2','card',image,Array(25).fill(image),settings)).excludeRects.length,16);

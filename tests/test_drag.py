@@ -125,6 +125,10 @@ class DropValidationTests(unittest.TestCase):
         self.assertEqual(state['count'],1)
         self.assertEqual(self.bridge.always,dict(keyboard=True,followPointer=False,fps=30,fullscreen='desktop',
                                                 exitShortcut=dict(modmask=12,key='Escape')))
+        for saved, wire in [('monitor','monitor'), ('uncapped','uncapped'), ('60',60)]:
+            self.stash.preferences['floatingPreviewInteractionFps']=saved
+            self.sync(always=True)
+            self.assertEqual(self.bridge.always['fps'],wire)
         self.stash.preferences['floatingPreviewKeyboardFocus']='hover'
         self.sync(always=True)
         self.assertTrue(self.bridge.always['followPointer'])

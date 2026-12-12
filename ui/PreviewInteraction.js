@@ -54,9 +54,10 @@ function matches(request,id,monitor,key) {
 function request(serial,id,monitor,key,rect,excludeRects,settings) {
   if(!enabled(settings) || settings.floatingPreviewInteraction!=="on" || !Number.isInteger(serial) || serial<=0 || serial>2147483647 || typeof id!=="string" || !id
       || typeof monitor!=="string" || !monitor || !validRect(rect)) return null
+  var rate=settings.floatingPreviewInteractionFps
   return {serial:serial,id:id,monitor:monitor,viewKey:key,rect:rectCopy(rect),
     excludeRects:(excludeRects || []).filter(validRect).slice(0,16).map(rectCopy),
-    keyboard:settings.floatingPreviewKeyboard==="click",fps:settings.floatingPreviewInteractionFps==="30" ? 30 : 60,
+    keyboard:settings.floatingPreviewKeyboard==="click",fps:rate==="30" || rate==="60" ? Number(rate) : rate==="uncapped" ? rate : "monitor",
     fullscreen:settings.floatingPreviewFullscreen==="desktop" ? "desktop" : "preview"}
 }
 function wire(request) {

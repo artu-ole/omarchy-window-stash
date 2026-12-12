@@ -198,7 +198,7 @@ click.
 | `floatingPreviewKeyboard` | `mouse` | `mouse` enables pointer input only. `click` enables mouse and keyboard input. |
 | `floatingPreviewKeyboardFocus` | `click` | In **Always** with **Mouse and keyboard**, choose **On click** or **Follow pointer** to decide which preview receives typing and app shortcuts. |
 | `floatingPreviewFullscreen` | `preview` | `preview`: fullscreen inside miniature; `desktop`: restore for fullscreen |
-| `floatingPreviewInteractionFps` | `60` | `30`, `60`; active rendering limit |
+| `floatingPreviewInteractionFps` | `monitor` | `monitor`, `30`, `60`, `uncapped` |
 | `floatingPreviewControls` | `hover` | `hover`, `always`; controls appear on hover or stay visible. A Manual session keeps them visible |
 | `floatingPreviewInteractionResize` | `off` | `off`, `on`; resize handles during interaction |
 | `floatingPreviewExitShortcut` | `CTRL + ALT + Escape` | Session-only exit chord; empty disables; occupied bindings rejected |
@@ -260,7 +260,12 @@ compiler, `pkg-config` and development headers matching the running compositor.
 The bridge cache must belong to your account. If Settings reports an unsafe cache,
 choose a private `XDG_CACHE_HOME` and let Window Stash build a fresh copy.
 Setup errors appear in Settings; ordinary stashing and Standard previews still work.
-Enhanced rendering is limited to 15 FPS, active interaction to its selected 30/60 FPS.
+The bridge requests up to 15 frames per second for passive Enhanced previews.
+During Manual or Always interaction, **Match monitor** uses the refresh rate of the
+output showing the preview to fill gaps in capture feedback. **Uncapped** follows
+that output’s compositor frames. Both modes let a healthy capture stream supply
+its own feedback. **30 FPS** and **60 FPS** limit the bridge’s extra requests.
+The visible frame rate also depends on the application, capture and display.
 Hidden previews release capture resources; capture pauses on lock/display sleep.
 Apps may still throttle their own drawing.
 

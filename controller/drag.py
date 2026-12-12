@@ -10,7 +10,7 @@ import sys
 import uuid
 
 sys.dont_write_bytecode = True
-from interaction import RESTORE_REASONS, exit_shortcut, lua_rectangle, monitor_contains, rectangle
+from interaction import RESTORE_REASONS, exit_shortcut, interaction_fps, lua_rectangle, monitor_contains, rectangle
 from preview import API, PreviewBridge, preview_records
 from stash import Stash, lua, workspace_key
 
@@ -85,6 +85,8 @@ class DragBridge(PreviewBridge):
             policy = (',always={keyboard='+lua(always['keyboard'])+',followPointer='+lua(always.get('followPointer', False))+',fps='+lua(always['fps'])
                       +',fullscreen='+lua(always['fullscreen'])+',exitShortcut='+chord+'}')
             capabilities = 'info.capabilities.alwaysInteractive==true'
+            if isinstance(always['fps'], str):
+                capabilities += ' and info.capabilities.monitorFramePacing==true'
             if always.get('followPointer'):
                 capabilities += ' and info.capabilities.followPointerFocus==true'
             message = 'Reload preview support in Window Stash Settings to use Always interactive previews'
@@ -141,7 +143,7 @@ class DragKeeper:
             self.exit_chord = chord
         return dict(keyboard=settings['floatingPreviewKeyboard'] == 'click',
                     followPointer=settings['floatingPreviewKeyboard'] == 'click' and settings['floatingPreviewKeyboardFocus'] == 'hover',
-                    fps=int(settings['floatingPreviewInteractionFps']),
+                    fps=interaction_fps(settings),
                     fullscreen=settings['floatingPreviewFullscreen'], exitShortcut=self.exit_binding)
 
     def validated(self, targets, settings=None, *, always=False):

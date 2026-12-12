@@ -94,6 +94,7 @@ class PreviewBridge:
         compatible['1.32.0'] = (*compatible['1.31.1'], '1.31.1')
         compatible['1.33.0'] = (*compatible['1.32.0'], '1.32.0')
         compatible['1.34.0'] = (*compatible['1.33.0'], '1.33.0')
+        compatible['1.35.0'] = (*compatible['1.34.0'], '1.34.0')
         versions.extend(compatible.get(self.version, ()))
         self.probe = PROBE + 'if not (' + ' or '.join('info.version == '+lua(value) for value in versions) + ") then error('" + RESTART_REQUIRED + "') end\n"
         self.ready = False

@@ -60,6 +60,6 @@ var groups = {
         {key: "floatingPreviewControls", label: "Window controls", values: ["hover", "always"], labels: ["On hover", "Always shown"]},
         {key: "floatingPreviewInteractionResize", label: "Show resize handles", values: ["off", "on"], labels: ["Off", "On"]},
         {key: "floatingPreviewFullscreen", label: "Fullscreen", values: ["preview", "desktop"], labels: ["Inside preview", "On desktop"]},
-        {key: "floatingPreviewInteractionFps", label: "Active frame rate", values: ["30", "60"], labels: ["Up to 30 FPS", "Up to 60 FPS"]}
+        {key: "floatingPreviewInteractionFps", label: "Active frame rate", values: ["monitor", "30", "60", "uncapped"], labels: ["Match monitor", "Up to 30 FPS", "Up to 60 FPS", "Uncapped"]}
     ]
 }

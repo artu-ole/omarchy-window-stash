@@ -71,6 +71,11 @@ def rectangle(value):
     return {key: value[key] for key in ('x', 'y', 'width', 'height')}
 
 
+def interaction_fps(settings):
+    rate = settings['floatingPreviewInteractionFps']
+    return int(rate) if rate in ('30', '60') else rate
+
+
 def request(value):
     if value is None:
         return None
@@ -88,9 +93,11 @@ def request(value):
     if type(serial) is not int or not 0 <= serial <= 2147483647:
         raise ValueError('Interaction serial must be a nonnegative 32-bit integer')
     keyboard = value.get('keyboard', False)
-    fps = value.get('fps', 60)
-    if type(keyboard) is not bool or type(fps) is not int or fps not in (30, 60):
-        raise ValueError('Use a boolean keyboard policy and a 30 or 60 FPS limit')
+    fps = value.get('fps', 'monitor')
+    if type(keyboard) is not bool:
+        raise ValueError('Use a boolean keyboard policy')
+    if fps not in ('monitor', 'uncapped') and not (type(fps) is int and fps in (30, 60)):
+        raise ValueError('Frame rate must be monitor, uncapped, 30 or 60')
     fullscreen = value.get('fullscreen', 'preview')
     if not isinstance(fullscreen, str) or fullscreen not in ('preview', 'desktop'):
         raise ValueError('Fullscreen must stay inside the preview or open on the desktop')
@@ -131,7 +138,8 @@ def status_json(expression):
         fields.append(lua(json.dumps(field)+':')+'..tostring(result.'+field+'==true)')
     for field in ('owner', 'id', 'reason', 'fullscreen', 'activationOrigin'):
         fields.append(lua(json.dumps(field)+':')+'..quote(result.'+field+')')
-    for field in ('fps', 'heldButtons', 'heldKeys', 'motionEvents', 'buttonEvents', 'axisEvents', 'keyEvents',
+    fields.append(lua('"fps":')+'..(type(result.fps)=="string" and quote(result.fps) or tostring(count(result.fps)))')
+    for field in ('heldButtons', 'heldKeys', 'motionEvents', 'buttonEvents', 'axisEvents', 'keyEvents',
                   'lastAxisDelta', 'lastAxisDiscrete', 'lastAxisSource', 'pointerActivationAllowance',
                   'pointerActivationRemainingMs', 'clientActivationEvents', 'pointerActivationAcknowledgements',
                   'fullscreenActivationAcknowledgements', 'keyboardActivationAcknowledgements'):
@@ -186,6 +194,9 @@ class InteractionBridge(PreviewBridge):
         fullscreen = target.get('fullscreen', 'preview')
         capability = ('assert(info.capabilities and info.capabilities.constrainedFullscreen==true,'
                       +lua(FULLSCREEN_REQUIRED)+')\n') if fullscreen == 'preview' else ''
+        if isinstance(target['fps'], str):
+            capability += ('assert(info.capabilities and info.capabilities.monitorFramePacing==true,'
+                           +lua(RESTART_REQUIRED)+')\n')
         geometry = ('assert(info.capabilities and info.capabilities.sourceGeometry==true and type('+API+'.source_geometry)=="function",'
                     +lua(GEOMETRY_REQUIRED)+')\nlocal geometry,geometryError='+API+'.source_geometry('+identity+'); assert(geometry,geometryError); '
                     +'assert(type(geometry)=="table" and geometry.ready==true,'+lua(GEOMETRY_PENDING)+')\n') if target.get('requireSourceGeometry') is True else ''
@@ -251,7 +262,7 @@ class InteractionKeeper:
         if not all(monitor_contains(monitors[0], rect) for rect in [target['rect'], *target['excludeRects']]):
             return None
         parameters = dict(target, keyboard=target['keyboard'] and settings['floatingPreviewKeyboard'] == 'click',
-                          fps=int(settings['floatingPreviewInteractionFps']), exitShortcut=settings[EXIT_SHORTCUT_KEY],
+                          fps=interaction_fps(settings), exitShortcut=settings[EXIT_SHORTCUT_KEY],
                           fullscreen=settings['floatingPreviewFullscreen'],
                           requireSourceGeometry=any(record.get('previewResized') is True for record in saved if record.get('id') == target['id']))
         return sources[0], parameters
