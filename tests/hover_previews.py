@@ -96,11 +96,12 @@ def change_color(session, address):
 
 
 def select_native_mode(session, mode):
-    from settings_fit import reveal
+    from settings_fit import reveal, show_setting
 
     shell('settings')
     wait(lambda: session.surface()['dialog']['visible'], 'Preview settings did not open')
 
+    show_setting(session, 'hoverPreview')
     def control():
         return next(c for c in session.surface()['settingControls'] if c['key'] == 'hoverPreview')
 

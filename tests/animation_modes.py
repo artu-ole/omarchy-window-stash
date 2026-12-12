@@ -7,6 +7,7 @@ import time
 
 from live import ROOT,h,command,shell,configure,wait,fixture_settings
 from pointer import Pointer
+from settings_fit import reveal_on_monitor
 from desktop_test import desktop_test
 
 
@@ -70,6 +71,7 @@ def main():
         wait(lambda:surface()['dialog']['visible'],'Animated settings did not settle')
         assert surface()['motion']['dialogFrames']>=2,'Dialog appeared without intermediate frames'
         def control():return next(c for c in surface()['settingControls'] if c['key']=='animations')
+        reveal_on_monitor(monitor, pointer, 'animations')
         click(control()['rect']);wait(lambda:control()['open'],'Animations selector did not open')
         subprocess.run(['wtype','-k','Down','-k','Return'],check=True)
         wait(lambda:shell('status')['settings']['animations']=='reduced','Reduced option did not save')

@@ -7,6 +7,7 @@ import time
 
 from live import ROOT,h,command,shell,configure,wait,fixture_settings
 from pointer import Pointer
+from settings_fit import reveal_on_monitor
 from desktop_test import desktop_test
 from stash import Stash,atomic_json,read_json,monitor_identity
 
@@ -94,6 +95,7 @@ def main():
             shell('settings')
             def control():return next(c for c in surface()['settingControls'] if c['key']=='floatingAnimation')
             wait(lambda:surface()['dialog']['visible'],'Style settings missing')
+            reveal_on_monitor(monitor, pointer, 'floatingAnimation')
             click(control()['rect']);wait(lambda:control()['open'],'Unfold animation dropdown did not open')
             settings_keys(*(['-k','Up']*len(styles)),*(['-k','Down']*index),'-k','Return')
             wait(lambda:shell('status')['settings']['floatingAnimation']==style,'Native style selector did not save '+style)

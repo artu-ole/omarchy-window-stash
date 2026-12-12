@@ -20,11 +20,12 @@ def near(actual, expected, message, tolerance=1.1):
 
 
 def native_select(session, speed):
-    from settings_fit import reveal
+    from settings_fit import reveal, show_setting
 
     shell('settings')
     wait(lambda: session.surface()['dialog']['visible'], 'Speed settings did not open')
 
+    show_setting(session, 'animationSpeed')
     def control():
         return next(c for c in session.surface()['settingControls'] if c['key'] == 'animationSpeed')
 

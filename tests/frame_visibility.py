@@ -7,6 +7,7 @@ import time
 
 from live import ROOT,h,command,shell,configure,wait,fixture_settings
 from pointer import Pointer
+from settings_fit import reveal_on_monitor
 from desktop_test import desktop_test
 
 
@@ -67,6 +68,7 @@ def main():
             def ready():
                 c=control();r=c['rect'];d=surface()['dialog']
                 return c if d['visible'] and d['y']<r['y'] and r['y']+r['height']<d['y']+d['height'] else None
+            reveal_on_monitor(monitor, pointer, key)
             click(wait(ready,'Frame selector missing: '+key)['rect']);wait(lambda:control()['open'],'Frame selector did not open')
             keys('-k','Down','-k','Return')
             wait(lambda:shell('status')['settings'][key]=='hidden','Native frame setting did not save: '+key);time.sleep(.15)

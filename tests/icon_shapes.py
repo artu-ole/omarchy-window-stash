@@ -6,6 +6,7 @@ import time
 
 from live import h, shell, command, configure, spawn, stash, wait, processes, addresses,fixture_settings
 from pointer import Pointer
+from settings_fit import reveal_on_monitor
 from desktop_test import desktop_test
 
 
@@ -52,6 +53,7 @@ def main():
         def control_ready():
             s = surface(); c = setting_control(); d = s['dialog']; r = c['rect']
             return c if c['value'] == 'auto' and d['visible'] and d['y'] < r['y'] and r['y']+r['height'] < d['y']+d['height'] else None
+        reveal_on_monitor(monitor, pointer, 'iconShape')
         control = wait(control_ready, 'Shape selector did not become ready')
         r = control['rect']; click(r['x']+r['width']/2, r['y']+r['height']/2)
         wait(lambda: setting_control()['open'], 'Native shape dropdown did not open')

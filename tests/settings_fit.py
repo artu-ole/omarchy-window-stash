@@ -26,7 +26,8 @@ from stash import CHOICES, DEFAULTS
 spec = importlib.util.spec_from_file_location('fit_shortcut_helpers', ROOT/'tests/shortcuts.py')
 shortcut_helpers = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(shortcut_helpers)
-SECTIONS = ('general', 'placement', 'appearance', 'motion', 'previews', 'interaction', 'shortcuts')
+SECTIONS = ('general', 'layout', 'appearance', 'previews', 'interaction', 'shortcuts')
+CONTROL_GROUPS = ('settingControls', 'numberControls', 'opacityControls', 'shortcutControls')
 INTERACTION_CHOICES = ('floatingPreviewInteraction', 'floatingPreviewActivation', 'floatingPreviewKeyboard',
                        'floatingPreviewInteractionFps', 'floatingPreviewControls', 'floatingPreviewFullscreen',
                        'floatingPreviewInteractionResize')
@@ -38,6 +39,51 @@ def contained(rect, area, tolerance=1):
         and rect['x'] >= area['x']-tolerance and rect['y'] >= area['y']-tolerance \
         and rect['x']+rect['width'] <= area['x']+area['width']+tolerance \
         and rect['y']+rect['height'] <= area['y']+area['height']+tolerance
+
+
+def section(session, key):
+    surface = session.surface()
+    pages = [page for page in surface['settingSections'] if page['visible']]
+    assert key in [page['key'] for page in pages], ('Settings section unavailable', key)
+    nav = surface['settingsNavigation']
+    if nav['current'] != key:
+        if nav['compact']:
+            session.click(nav['rect'])
+            popup = wait(lambda: session.surface()['settingsNavigation']['menuRect'], 'Section menu did not open')
+            assert contained(popup, surface['usableArea']), ('Section menu escaped work area', popup)
+            # Keyboard selection works even when the last menu rows require scrolling.
+            index = next(i for i, page in enumerate(pages) if page['key'] == key)
+            area = surface['usableArea']
+            session.move(area['x'] + 1, area['y'] + 1)
+            session.keys(*(['-k', 'Up'] * len(pages)), *(['-k', 'Down'] * index), '-k', 'Return')
+        else:
+            target = next(page for page in pages if page['key'] == key)['rect']
+            assert contained(target, surface['dialog']), ('Sidebar link escaped settings', key, target)
+            session.click(target)
+        wait(lambda: session.surface()['settingsNavigation']['current'] == key, 'Could not open settings section '+key)
+    surface = session.surface()
+    assert [page['key'] for page in surface['settingSections'] if page['active']] == [key]
+    assert all(row['section'] == key for group in CONTROL_GROUPS for row in surface[group] if row['visible']), \
+        ('Another page still exposes its controls', key)
+    return surface
+
+
+def show_setting(session, key):
+    surface = session.surface()
+    group, row = next((group, row) for group in CONTROL_GROUPS for row in surface[group] if row['key'] == key)
+    section(session, row['section'])
+    return next(row for row in session.surface()[group] if row['key'] == key)
+
+
+def reveal_on_monitor(monitor, pointer, key):
+    """Use a legacy desktop fixture's existing pointer for settings navigation."""
+    session = NativeSession()
+    session.monitor = monitor
+    session.pointer = pointer
+    surface = session.surface()
+    group = next(group for group in CONTROL_GROUPS if any(row['key'] == key for row in surface[group]))
+    show_setting(session, key)
+    return reveal(session, lambda: next(row['rect'] for row in session.surface()[group] if row['key'] == key))
 
 
 def choice(session, key):
@@ -144,11 +190,12 @@ def open_settings(session):
         raise
     surface = session.surface()
     assert contained(surface['dialog'], surface['usableArea']), ('Settings card overlaps reserved edges', surface['dialog'], surface['usableArea'])
-    assert surface['settingsScroll']['contentHeight'] > surface['settingsScroll']['rect']['height'], 'Small output did not exercise scrolling'
+    assert surface['settingsNavigation']['current'] in SECTIONS
 
 
 def dropdown(session, key, value=None, click_option=False):
     saved = shell('status')['settings'][key]
+    assert show_setting(session, key)['visible'], 'Inapplicable dropdown: '+key
     rect = reveal(session, lambda: choice(session, key)['rect'])
     session.click(rect)
     try:
@@ -194,10 +241,15 @@ def dropdown(session, key, value=None, click_option=False):
 
 def all_controls(session):
     reached = set()
-    for section in SECTIONS:
-        if not next(s for s in session.surface()['settingSections'] if s['key'] == section).get('visible', True):
-            continue
-        reveal(session, lambda: next(s for s in session.surface()['settingSections'] if s['key'] == section)['rect'])
+    for page in session.surface()['settingSections']:
+        if page['visible']:
+            section(session, page['key'])
+            reached.update(page_controls(session))
+    return reached
+
+
+def page_controls(session):
+    reached = set()
     for entry in session.surface()['settingControls']:
         if entry['visible']:
             dropdown(session, entry['key'])
@@ -232,39 +284,102 @@ def all_controls(session):
         session.click(reveal(session, lambda: shortcut_helpers.control(session, key)['fieldRect']))
         assert session.surface()['settingsScroll']['focusedKey'] == key, 'Shortcut field could not receive focus'
         reached.add(key)
-    reveal(session, lambda: session.surface()['reset']['requestRect'])
     return reached
 
 
+def sidebar_keyboard(session):
+    state = section(session, 'general')
+    if state['settingsNavigation']['compact']:
+        return
+    pages = state['settingSections']
+    session.click(next(page['rect'] for page in pages if page['active']))
+    for action, expected in [('Down', pages[1]), ('End', pages[-1]), ('Up', pages[-2]), ('Home', pages[0])]:
+        session.keys('-k', action)
+        wait(lambda: session.surface()['settingsNavigation']['current'] == expected['key'],
+             'Sidebar did not select the expected page with '+action)
+    assert session.surface()['settingsNavigation']['current'] == 'general'
+
+
+def check_help(session, key, keyboard=False):
+    """Expand actual help, read its lower edge on a small screen, and dismiss."""
+    assert show_setting(session, key)['visible'], 'Hidden help button: '+key
+    surface = session.surface()
+    group = next(group for group in CONTROL_GROUPS if any(item['key'] == key for item in surface[group]))
+    def button():
+        return next(item['helpButton'] for item in session.surface()[group] if item['key'] == key)
+    def expanded():
+        nav = session.surface()['settingsNavigation']
+        return nav['helpRect'] if nav['helpKey'] == key else None
+    if keyboard:
+        # Start from the row's control and tab backwards to its disclosure.
+        dropdown(session, key)
+        for _ in range(6):
+            session.keys('-M', 'shift', '-k', 'Tab', '-m', 'shift')
+            focused = session.surface()['settingsScroll']['focusedRect']
+            if focused and contained(focused, button(), tolerance=3):
+                break
+        else:
+            raise AssertionError('Help button cannot be reached with Tab: '+key)
+        session.keys('-k', 'Return')
+    else:
+        session.click(reveal(session, button))
+    rect = wait(expanded, 'Expanded help has no visible text: '+key)
+    viewport = session.surface()['settingsScroll']['rect']
+    assert rect['width'] > 0 and rect['height'] > 0
+    assert rect['x'] >= viewport['x']-1 and rect['x']+rect['width'] <= viewport['x']+viewport['width']+1, \
+        ('Help text overflowed horizontally', key, rect, viewport)
+    # A long explanation may be taller than a short screen. Both ends must
+    # remain accessible through the same scroll view as the control.
+    for end in (False, True):
+        def edge():
+            bounds = expanded()
+            return dict(bounds, y=bounds['y'] + (bounds['height']-1 if end else 0), height=1)
+        reveal(session, edge)
+    if keyboard:
+        session.keys('-k', 'space')
+    else:
+        session.click(reveal(session, button))
+    wait(lambda: not session.surface()['settingsNavigation']['helpKey'], 'Help would not collapse: '+key)
+
+
 def tab_focus(session):
-    expected = {c['key'] for c in session.surface()['settingControls'] if c['visible']}
-    expected |= {c['key'] for c in session.surface()['numberControls'] if c['visible']}
-    expected |= {c['key'] for c in session.surface()['opacityControls'] if c['visible']}
-    expected |= {c['key'] for c in session.surface()['shortcutControls'] if c.get('visible', True)}
-    dropdown(session, 'presentation')
-    seen = {'presentation'}
+    surface = session.surface()
+    first = next(c['key'] for c in surface['settingControls'] if c['visible'])
+    expected = {row['key']: group for group in CONTROL_GROUPS for row in surface[group] if row['visible']}
+    dropdown(session, first)
+    seen = {first}
     for _ in range(140):
         session.keys('-k', 'Tab')
         value = session.surface()['settingsScroll']
         key = value['focusedKey']
         if key in expected:
+            row = next(item for item in session.surface()[expected[key]] if item['key'] == key)
+            control_rect = row['fieldRect'] if expected[key] == 'shortcutControls' else row['rect']
+            if not contained(value['focusedRect'], control_rect, tolerance=2):
+                continue
             wait(lambda: contained(session.surface()['settingsScroll']['focusedRect'], session.surface()['settingsScroll']['rect']),
                  'Tab focus remained behind the settings clip: '+key, timeout=2)
             seen.add(key)
-        if expected <= seen:
+        if expected.keys() <= seen:
             return
-    raise AssertionError(('Tab navigation could not reach every visible setting', sorted(expected-seen)))
+    raise AssertionError(('Tab navigation could not reach every visible setting', sorted(expected.keys()-seen)))
 
 
 def scrolling_inputs(session):
-    reveal(session, lambda: choice(session, 'presentation')['rect'])
-    before = session.surface()['settingsScroll']['contentY']
+    section(session, 'appearance')
+    visible = [c for c in session.surface()['settingControls'] if c['visible']]
+    def scroll_from_top():
+        reveal(session, lambda: choice(session, visible[0]['key'])['rect'])
+        scroll = session.surface()['settingsScroll']
+        assert scroll['contentHeight'] > scroll['rect']['height'], 'Appearance did not exercise scrolling'
+        return scroll
+    before = scroll_from_top()['contentY']
     wheel(session, 3)
     wait(lambda: session.surface()['settingsScroll']['contentY'] > before+1, 'Mouse wheel did not scroll settings')
-    before = session.surface()['settingsScroll']['contentY']
+    before = scroll_from_top()['contentY']
     drag_page(session, True)
     wait(lambda: session.surface()['settingsScroll']['contentY'] > before+1, 'Pointer drag did not scroll settings')
-    scroll = session.surface()['settingsScroll']
+    scroll = scroll_from_top()
     before = scroll['contentY']
     thumb = scroll['thumbRect']
     track = scroll['scrollbarRect']
@@ -280,6 +395,7 @@ def scrolling_inputs(session):
 
 
 def confirmation(session):
+    section(session, 'general')
     serial = session.surface()['reset']['serial']
     for key in ('Escape', 'Return'):
         session.click(reveal(session, lambda: session.surface()['reset']['requestRect']))
@@ -295,13 +411,16 @@ def confirmation(session):
 
 
 def critical_bottom(session):
+    section(session, 'shortcuts')
     for entry in session.surface()['shortcutControls']:
         if not entry.get('visible', True):
             continue
         key = entry['key']
         for part in ('fieldRect', 'applyRect', 'clearRect', 'defaultRect'):
             reveal(session, lambda: shortcut_helpers.control(session, key)[part])
+    show_setting(session, 'previewHideDelay')
     reveal(session, lambda: number(session, 'previewHideDelay')['rect'])
+    section(session, 'general')
     reveal(session, lambda: session.surface()['reset']['requestRect'])
 
 
@@ -310,7 +429,7 @@ def interaction_controls(session):
     original = dict(shell('status')['settings'])
     global_shortcuts = dict(shell('status')['activeShortcuts'])
     reached = set()
-    assert choice(session, 'floatingPreviewInteraction')['visible'], 'Interaction enable control is hidden in preview mode'
+    assert show_setting(session, 'floatingPreviewInteraction')['visible'], 'Interaction enable control is hidden in preview mode'
     dropdown(session, 'floatingPreviewInteraction', 'off')
     assert choice(session, 'floatingPreviewActivation')['visible'], 'Off hides the passive click policy'
     dropdown(session, 'floatingPreviewActivation', 'ignore')
@@ -329,15 +448,12 @@ def interaction_controls(session):
     assert choice(session, 'floatingPreviewActivation')['value'] == 'ignore', 'Changing interaction modes lost the passive click preference'
     configure('floatingPreviewActivation', original['floatingPreviewActivation'])
     reached.add('floatingPreviewInteraction')
-    section = next(item for item in session.surface()['settingSections'] if item['key'] == 'interaction')
-    assert section['visible'], 'The seventh settings section is hidden in preview mode'
-    reveal(session, lambda: next(item for item in session.surface()['settingSections'] if item['key'] == 'interaction')['rect'])
     for key in INTERACTION_CHOICES[1:]:
-        assert choice(session, key)['visible'], 'Enabled interaction option is unreachable: '+key
+        assert show_setting(session, key)['visible'], 'Enabled interaction option is unreachable: '+key
         dropdown(session, key)
         reached.add(key)
-    field = shortcut_helpers.control(session, EXIT_SHORTCUT)
-    assert field['visible'] and field['section'] == 'interaction', 'The local exit shortcut is outside the interaction section'
+    field = show_setting(session, EXIT_SHORTCUT)
+    assert field['visible'] and field['section'] == 'shortcuts', 'The local exit shortcut is outside Shortcuts'
     authoritative = command('list')['shortcutDefaults'][EXIT_SHORTCUT]
     assert field['defaultBinding'] == authoritative, 'Exit-field reset does not use the controller default'
     for part in ('fieldRect', 'applyRect', 'clearRect', 'defaultRect'):
@@ -354,6 +470,7 @@ def interaction_controls(session):
     shortcut_helpers.saved(session, EXIT_SHORTCUT, original[EXIT_SHORTCUT])
     assert shell('status')['activeShortcuts'] == global_shortcuts, 'Editing the local exit chord changed the three global actions'
     reached.add(EXIT_SHORTCUT)
+    section(session, 'interaction')
     tab_focus(session)
     configure('floatingPreviewInteraction', original['floatingPreviewInteraction'])
     assert shell('status')['settings'] == original, 'Interaction reachability checks changed saved preferences'
@@ -361,6 +478,7 @@ def interaction_controls(session):
 
 
 def long_error(session):
+    section(session, 'shortcuts')
     before = dict(shell('status')['settings'])
     # A rejected oversized chord exercises wrapping without creating any
     # additional compositor binding or modifying a real shortcut.
@@ -373,7 +491,9 @@ def long_error(session):
     viewport = session.surface()['settingsScroll']['rect']
     assert error['text'] and error['lineCount'] > 1, 'Validation error was not wrapped'
     assert error['rect']['width'] <= viewport['width']+1, 'Error expanded the settings horizontally'
+    section(session, 'general')
     reveal(session, lambda: session.surface()['reset']['requestRect'])
+    section(session, 'shortcuts')
     reveal(session, lambda: shortcut_helpers.control(session, 'restoreOldestShortcut')['fieldRect'])
     session.click(shortcut_helpers.control(session, 'restoreOldestShortcut')['fieldRect'])
     session.keys('-k', 'Escape')
@@ -418,9 +538,12 @@ ShellRoot {
 @desktop_test('Small-screen settings accessibility test')
 def main():
     with NativeSession() as session:
-        for key, value in dict(scope='workspace', animations='off', presentation='floating', iconFrame='shown', dockFrame='shown',
+        for key, value in dict(scope='workspace', animations='full', presentation='floating', iconFrame='shown', dockFrame='shown',
                                dockCorners='custom', hoverPreview='live', livePreviewCompatibility='standard', sizePreset='100').items():
             configure(key, value)
+        open_settings(session)
+        sidebar_keyboard(session)
+        shell('dismiss')
         before_outputs = {m['name'] for m in h.read('monitors')}
         h.call('output', 'create', 'headless')
         monitor = wait(lambda: next((m for m in h.read('monitors') if m['name'] not in before_outputs), None), 'Temporary settings output missing')
@@ -447,6 +570,11 @@ def main():
                 wait(lambda: session.surface()['width'] == round(width/scale) and session.surface()['height'] == round(height/scale),
                      'Temporary surface did not adopt the requested logical dimensions')
                 before = dict(shell('status')['settings'])
+                assert [p['key'] for p in session.surface()['settingSections']] == [key for key in SECTIONS if key != 'interaction']
+                check_help(session, 'presentation', keyboard=True)
+                check_help(session, 'iconOpacity')
+                check_help(session, 'previewHideDelay')
+                check_help(session, 'minimizeShortcut')
                 if index == 1:
                     reached = all_controls(session)
                     dropdown(session, 'sizePreset', '300', click_option=True)
@@ -458,8 +586,9 @@ def main():
                     dropdown(session, 'staticDockLock')
                     reached.add('staticDockLock')
                     configure('presentation', 'previews')
+                    assert [p['key'] for p in session.surface()['settingSections']] == list(SECTIONS)
                     configure('floatingPreviewSizing', 'free')
-                    assert choice(session, 'floatingPreviewResizeRate')['visible'], 'Resize update control is hidden in free sizing'
+                    assert show_setting(session, 'floatingPreviewResizeRate')['visible'], 'Resize update control is hidden in free sizing'
                     dropdown(session, 'floatingPreviewResizeRate', 'balanced', click_option=True)
                     dropdown(session, 'floatingPreviewResizeRate', 'release', click_option=True)
                     dropdown(session, 'floatingPreviewResizeRate', before['floatingPreviewResizeRate'])
@@ -468,15 +597,18 @@ def main():
                     assert not choice(session, 'floatingPreviewResizeRate')['visible'], 'Size presets expose an inapplicable drag update control'
                     for key in ('floatingPreviewSizing', 'floatingPreviewScale', 'floatingPreviewUpdate',
                                 'floatingPreviewTitles', 'floatingPreviewFrame', 'floatingPreviewLock'):
-                        assert choice(session, key)['visible'], 'Floating preview control is hidden: '+key
+                        assert show_setting(session, key)['visible'], 'Floating preview control is hidden: '+key
                         dropdown(session, key)
                         reached.add(key)
+                    dropdown(session, 'floatingPreviewOverlap')
+                    reached.add('floatingPreviewOverlap')
                     reached |= interaction_controls(session)
                     configure('floatingPreviewSizing', before['floatingPreviewSizing'])
                     configure('presentation', before['presentation'])
                     assert reached == set(DEFAULTS), ('Settings were not all reachable', sorted(set(DEFAULTS)-reached))
                 else:
                     critical_bottom(session)
+                section(session, 'appearance')
                 tab_focus(session)
                 scrolling_inputs(session)
                 confirmation(session)
@@ -484,7 +616,7 @@ def main():
                     long_error(session)
                 assert shell('status')['settings'] == before, 'Accessibility checks changed preferences'
                 assert {w['id'] for w in command('list')['windows']} == session.baseline, 'Accessibility checks changed the stash'
-                print(('PASS %dx%d @ %.2f: '+(('seven sections/all%d controls, local exit apply/default/disable, bounded9-option popup and wrapped error; ' % len(DEFAULTS)) if index == 1 else 'bottom shortcuts/actions and preview controls; ')+
+                print(('PASS %dx%d @ %.2f: '+(('all sections and %d controls, local exit apply/default/disable, bounded9-option popup and wrapped error; ' % len(DEFAULTS)) if index == 1 else 'bottom shortcuts/actions and preview controls; ')+
                        'reserved bounds, Tab/wheel/drag/scrollbar and tiny reset cancellation') %
                       (width, height, scale), flush=True)
                 shell('dismiss')

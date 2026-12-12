@@ -45,7 +45,8 @@ def main():
             b=body(key);identity=monitor_identity(t.monitor)
             wait(lambda:all(abs(x-y)<1 for x,y in zip(command('list')['positions'].get(identity,{}).get(key,[-999,-999]),[b['x'],b['y']])),'Resting coordinates were not saved')
         shell('settings');wait(lambda:t.surface()['dialog']['visible'],'Drag settings did not open')
-        from settings_fit import reveal
+        from settings_fit import reveal, show_setting
+        show_setting(t, 'dragMotion')
         def control():return next(c for c in t.surface()['settingControls'] if c['key']=='dragMotion')
         t.click(reveal(t,lambda:control()['rect']));wait(lambda:control()['open'],'Drag motion dropdown did not open')
         t.keys('-k','Down','-k','Return');wait(lambda:shell('status')['settings']['dragMotion']=='direct','Native Direct option did not save')

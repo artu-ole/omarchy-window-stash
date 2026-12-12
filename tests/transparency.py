@@ -10,6 +10,7 @@ from types import SimpleNamespace
 from hover_previews import spawn_color
 from live import ROOT,h,command,shell,configure,wait,fixture_settings
 from pointer import Pointer
+from settings_fit import reveal_on_monitor
 from desktop_test import desktop_test
 
 
@@ -87,6 +88,7 @@ def main():
         configure('iconOpacity',100);configure('dockOpacity',100)
         shell('settings');wait(lambda:surface()['dialog']['visible'],'Settings did not settle')
         for key,value in (('dockOpacity',30),('iconOpacity',35)):
+            reveal_on_monitor(monitor, pointer, key)
             c=next(c for c in surface()['opacityControls'] if c['key']==key)
             assert c['visible']
             rect=c['rect'];left=rect['x']+c['knobSize']/2;span=rect['width']-c['knobSize']

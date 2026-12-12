@@ -65,7 +65,9 @@ def open_settings(session):
 
 
 def ask(session):
-    from settings_fit import contained, reveal
+    from settings_fit import contained, reveal, section
+
+    section(session, 'general')
 
     reset = session.surface()['reset']
     assert reset['requestEnabled'] and not reset['busy'], 'Reset action was unavailable while idle'
@@ -114,6 +116,7 @@ def main():
                       previewTitles='hidden', previewDelay=75, previewHideDelay=87,
                       floatingPreviewSizing='preset', floatingPreviewScale='150', floatingPreviewUpdate='live', floatingPreviewResizeRate='release',
                       floatingPreviewTitles='shown', floatingPreviewFrame='shown', floatingPreviewLock='locked',
+                      floatingPreviewKeyboardFocus='hover', floatingPreviewOverlap='allow',
                       floatingPreviewInteraction='on', floatingPreviewInteractionResize='on', floatingPreviewActivation='click', floatingPreviewKeyboard='click',
                       floatingPreviewInteractionFps='30', floatingPreviewControls='always', floatingPreviewFullscreen='desktop', floatingPreviewExitShortcut=chords[3],
                       minimizeShortcut=chords[0], restoreLastShortcut=chords[1], restoreOldestShortcut=chords[2])

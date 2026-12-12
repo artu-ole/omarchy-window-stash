@@ -127,11 +127,12 @@ class Cycle:
 
 
 def select_native(session, style):
-    from settings_fit import reveal
+    from settings_fit import reveal, show_setting
 
     shell('settings')
     wait(lambda: session.surface()['dialog']['visible'], 'Settings did not open')
 
+    show_setting(session, 'floatingAnimation')
     def control():
         return next(c for c in session.surface()['settingControls'] if c['key'] == 'floatingAnimation')
 

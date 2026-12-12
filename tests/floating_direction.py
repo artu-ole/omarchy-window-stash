@@ -7,6 +7,7 @@ import time
 
 from live import ROOT,h,command,shell,configure,wait,fixture_settings
 from pointer import Pointer
+from settings_fit import reveal_on_monitor
 from desktop_test import desktop_test
 from stash import Stash,atomic_json,read_json,monitor_identity
 
@@ -60,6 +61,7 @@ def main():
         def ready():
             c=control();r=c['rect'];d=surface()['dialog']
             return c if c['value']=='vertical' and d['visible'] and d['y']<r['y'] and r['y']+r['height']<d['y']+d['height'] else None
+        reveal_on_monitor(monitor, pointer, 'floatingDirection')
         c=wait(ready,'Direction selector missing');click(c['rect'])
         wait(lambda:control()['open'],'Direction dropdown did not open')
         keys('-k','Down','-k','Return')

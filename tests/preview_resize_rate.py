@@ -22,7 +22,7 @@ from interactive_bridge import events
 from live import command, configure, h, shell, wait
 from native_session import NativeSession
 from preview import PreviewBridge
-from settings_fit import choice, dropdown, open_settings, reveal
+from settings_fit import choice, dropdown, open_settings, reveal, show_setting
 from stash import SPECIAL
 
 
@@ -123,7 +123,7 @@ def case(session, directory, rate, index, duration=1.1, edge='right'):
 
 def settings(session):
     open_settings(session)
-    assert choice(session, SETTING)['visible'], 'Free sizing hid the resize-update setting'
+    assert show_setting(session, SETTING)['visible'], 'Free sizing hid the resize-update setting'
     artifacts = os.environ.get('WINDOW_STASH_TEST_ARTIFACT_DIR')
     if artifacts:
         folder = Path(artifacts)

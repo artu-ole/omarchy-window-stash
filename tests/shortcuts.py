@@ -81,7 +81,9 @@ def contained(rect, viewport):
 
 
 def reveal(session, key, part='fieldRect'):
-    from settings_fit import reveal as reveal_rect
+    from settings_fit import reveal as reveal_rect, show_setting
+
+    show_setting(session, key)
 
     return reveal_rect(session, lambda: control(session, key)[part])
 

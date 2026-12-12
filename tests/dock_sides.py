@@ -9,6 +9,7 @@ import time
 
 from live import ROOT,h,command,shell,configure,wait,fixture_settings
 from pointer import Pointer
+from settings_fit import reveal_on_monitor
 from desktop_test import desktop_test
 
 
@@ -79,6 +80,7 @@ def main():
         def ready():
             c=control();r=c['rect'];d=surface()['dialog']
             return c if d['visible'] and d['y']<r['y'] and r['y']+r['height']<d['y']+d['height'] else None
+        reveal_on_monitor(monitor, pointer, 'dockSide')
         click(wait(ready,'Dock side selector missing')['rect'])
         wait(lambda:control()['open'],'Dock side dropdown did not open')
         subprocess.run(['wtype','-k','Down','-k','Return'],check=True)

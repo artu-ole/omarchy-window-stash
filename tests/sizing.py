@@ -41,11 +41,12 @@ def appearance(value, size):
 
 
 def native_select(session, preset):
-    from settings_fit import reveal
+    from settings_fit import reveal, show_setting
 
     shell('settings')
     wait(lambda: session.surface()['dialog']['visible'], 'Size settings did not open')
 
+    show_setting(session, 'sizePreset')
     def control():
         return next(c for c in session.surface()['settingControls'] if c['key'] == 'sizePreset')
 

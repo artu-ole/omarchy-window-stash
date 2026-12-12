@@ -85,15 +85,16 @@ def seed(session, side, position):
 
 
 def select_lock(session, value):
-    from settings_fit import reveal
+    from settings_fit import reveal, show_setting
 
     shell('settings')
     wait(lambda: session.surface()['dialog']['visible'], 'Static dock settings did not open')
 
+    show_setting(session, 'staticDockLock')
     def control():
         return next(row for row in session.surface()['settingControls'] if row['key'] == 'staticDockLock')
 
-    assert control()['visible'] and control()['section'] == 'placement', 'Static dock position selector is not in Placement'
+    assert control()['visible'] and control()['section'] == 'layout', 'Static dock position selector is not in Layout'
     session.click(reveal(session, lambda: control()['rect']))
     wait(lambda: control()['open'], 'Static dock position dropdown did not open')
     area = session.surface()['usableArea']

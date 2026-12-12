@@ -7,6 +7,7 @@ import time
 
 from live import ROOT,h,command,shell,configure,wait,fixture_settings
 from pointer import Pointer
+from settings_fit import reveal_on_monitor
 from desktop_test import desktop_test
 from stash import Stash,atomic_json,read_json,monitor_identity
 
@@ -94,6 +95,7 @@ def main():
         shell('settings')
         def control():return next(c for c in surface()['settingControls'] if c['key']=='floatingPlacement')
         wait(lambda:surface()['dialog']['visible'],'Settings did not map');time.sleep(.2)
+        reveal_on_monitor(monitor, pointer, 'floatingPlacement')
         click(control()['rect']);wait(lambda:control()['open'],'Placement selector did not open')
         subprocess.run(['wtype','-k','Up','-k','Return'],check=True)
         wait(lambda:shell('status')['settings']['floatingPlacement']=='edges','Native edge setting did not save')
