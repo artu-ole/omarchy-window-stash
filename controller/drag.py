@@ -212,11 +212,18 @@ class DragKeeper:
         if not owner or not identity or self.registered.get((ident, monitor)) != identity:
             return
         record = next(r for r in self.stash.state['windows'] if r['id'] == ident)
-        result = self.stash.restore(ident, to=settings['restoreDestination'], monitor=monitor,
-                                    expected=dict(record, stableId=identity['stable_id']),
-                                    handoff_owner=owner if status.get('desktopFullscreenPending') else None)
-        if result.get('action') == 'restored':
-            self.bridge.interaction_handoff(owner)
+        # Restoring the last card removes the input scene. Its worker receives
+        # SIGTERM at that point, while the window move and native fullscreen
+        # handoff can still be in progress. Finish both before releasing it.
+        previous_mask = signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGTERM, signal.SIGINT})
+        try:
+            result = self.stash.restore(ident, to=settings['restoreDestination'], monitor=monitor,
+                                        expected=dict(record, stableId=identity['stable_id']),
+                                        handoff_owner=owner if status.get('desktopFullscreenPending') else None)
+            if result.get('action') == 'restored':
+                self.bridge.interaction_handoff(owner)
+        finally:
+            signal.pthread_sigmask(signal.SIG_SETMASK, previous_mask)
 
     def close(self):
         self.registered.clear()

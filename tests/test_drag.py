@@ -2,6 +2,8 @@
 import contextlib
 import copy
 import json
+import os
+import signal
 from pathlib import Path
 import shutil
 import subprocess
@@ -145,6 +147,25 @@ class DropValidationTests(unittest.TestCase):
         self.assertEqual(self.stash.restore.call_args.kwargs['handoff_owner'],status['handoffOwner'])
         self.assertEqual(self.stash.restore.call_args.kwargs['expected']['stableId'],'11')
         self.bridge.interaction_handoff.assert_called_once_with(status['handoffOwner'])
+
+    def test_removing_last_card_finishes_the_fullscreen_handoff_before_worker_shutdown(self):
+        self.stash.preferences['floatingPreviewInteraction']='always'
+        self.sync(always=True)
+        actions=[]
+        def restore(*args, **kwargs):
+            os.kill(os.getpid(),signal.SIGTERM)
+            actions.append('restored')
+            return {'action':'restored'}
+        self.stash.restore=restore
+        self.bridge.interaction_handoff=lambda owner: actions.append('fullscreen')
+        previous=signal.signal(signal.SIGTERM,lambda *_: actions.append('shutdown'))
+        try:
+            status=dict(handoffId=ID,handoffMonitor='LEFT',handoffOwner='f'*32,handoffReason='source-fullscreen',
+                        desktopFullscreenPending=True)
+            self.keeper.finish_handoff(status,self.keeper.registered,self.stash.settings())
+        finally:
+            signal.signal(signal.SIGTERM,previous)
+        self.assertEqual(actions,['restored','fullscreen','shutdown'])
 
     def test_initially_disabled_stale_or_blocked_scenes_never_load_native_code(self):
         for kind in ('mode','interaction','display','stale','blocker'):
