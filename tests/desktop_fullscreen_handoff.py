@@ -47,7 +47,7 @@ def pending(session, directory, ordinal, maximized=False):
 def ordinary_restore(session,record,original,log):
     command('restore',record['id'],'--to','original')
     expected=(record['fullscreen'],record['fullscreenClient'])
-    wait(lambda:h.client(record['address'])['workspace']['id']==record['origin']['id'] and modes(record['address'])==expected,
+    wait(lambda:h.client(record['address'])['workspace'].get('id')==record['origin']['id'] and modes(record['address'])==expected,
          'Manual restore retained the temporary Desktop fullscreen acknowledgment')
     wait(lambda:(values:=events(log,'fullscreen-state')) and not values[-1]['active'],
          'Manual restore did not tell the application that fullscreen ended')

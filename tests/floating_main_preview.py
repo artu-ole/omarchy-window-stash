@@ -127,7 +127,7 @@ def main():
         session.click(main_icon)
         wait(lambda: shell('status')['dialog'] == 'picker' and session.surface()['dialog']['visible'], 'Front-icon click did not open its app chooser')
         session.keys('-k', 'Return')
-        wait(lambda: h.client(blue)['workspace']['id'] == session.workspace, 'Front chooser did not restore its selected fixture')
+        wait(lambda: h.client(blue)['workspace'].get('id') == session.workspace, 'Front chooser did not restore its selected fixture')
         assert h.client(red)['workspace']['name'] == SPECIAL and h.client(green)['workspace']['name'] == SPECIAL, \
             'Front chooser restored an unrelated stashed window'
         hidden(session)

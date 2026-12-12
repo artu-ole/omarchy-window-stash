@@ -471,7 +471,7 @@ def scrolling(session, directory):
             wait(lambda: current(record).get('previewFolded') is False, 'Scrolling source skipped preview unfolding')
             assert immutable(record) == metadata
             shortcut(session, 'restoreLastShortcut')
-            restored = wait(lambda: (value := h.client(address)) and value['workspace']['id'] == workspace and not value['floating'] and value,
+            restored = wait(lambda: (value := h.client(address)) and value['workspace'].get('id') == workspace and not value['floating'] and value,
                             'Two-stage scrolling restoration did not return tiled')
             assert abs(restored['size'][0]-width) <= 1, ('Two-stage restore changed scrolling column pixels', width, restored['size'])
         print('PASS narrow and wide scrolling columns preserve saved pixel widths through icon and preview restoration stages', flush=True)

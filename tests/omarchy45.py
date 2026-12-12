@@ -130,7 +130,7 @@ def main():
             result = command("restore", tiled_record["id"], "--to", "current", "--monitor",
                              session.monitor["name"], "--workspace", floating_workspace)
             assert result["action"] == "restored", result
-            wait(lambda: (client := h.client(tiled)) and client["workspace"]["id"] == floating_workspace
+            wait(lambda: (client := h.client(tiled)) and client["workspace"].get('id') == floating_workspace
                  and client["floating"] and "omarchy-floating-workspace" in client["tags"],
                  "Restoring into a native floating workspace left the window tiled")
             time.sleep(.15)

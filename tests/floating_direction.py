@@ -19,7 +19,7 @@ def main():
     processes=[];addresses=[];touched=set();output=None
     monitor=next(m for m in h.read('monitors') if m['focused'])
     workspace=1000000+os.getpid()*10;pointer=Pointer()
-    assert all(w['id'] not in range(workspace,workspace+3) for w in h.read('workspaces'))
+    assert all(w.get('id') not in range(workspace,workspace+3) for w in h.read('workspaces'))
 
     def surface():return next(s for s in shell('status')['surfaces'] if s['screen']==monitor['name'])
     def dock():return surface()['floatingDock']

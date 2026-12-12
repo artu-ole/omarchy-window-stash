@@ -334,7 +334,7 @@ def actions(session, first, second):
     configure('restoreDestination', 'current')
     selected = next(tile for tile in tiles if tile['recordId'] == second['id'])
     session.click(selected['imageRect'])
-    wait(lambda: h.client(second['address'])['workspace']['id'] == session.workspace+1, 'Expanded thumbnail did not restore to the invoking workspace')
+    wait(lambda: h.client(second['address'])['workspace'].get('id') == session.workspace+1, 'Expanded thumbnail did not restore to the invoking workspace')
     # The move precedes geometry/tag/ledger cleanup inside one queued restore.
     # External fixture mutations must wait for that transaction to finish.
     drain()
@@ -354,7 +354,7 @@ def actions(session, first, second):
     wait(lambda: session.menu()['opened'], 'Preview context menu did not open at the pointer')
     assert session.menu()['targetIds'] == [first['id']], 'Preview context menu targeted another client'
     session.click(session.action('original')['rect'])
-    wait(lambda: h.client(first['address'])['workspace']['id'] == session.workspace, 'Original-workspace preview action ignored the saved origin')
+    wait(lambda: h.client(first['address'])['workspace'].get('id') == session.workspace, 'Original-workspace preview action ignored the saved origin')
     drain()
     wait(lambda: first['id'] not in ids() and first['id'] not in shell('status')['windowIds'],
          'Original-workspace restore did not finish ledger/UI cleanup')

@@ -98,7 +98,7 @@ def record_for(address):
 def restored(address, before):
     def current():
         client = h.client(address)
-        return client if client and client["workspace"]["id"] == before["workspace"]["id"] \
+        return client if client and client["workspace"].get('id') == before["workspace"]["id"] \
             and client["floating"] and client["at"] == before["at"] and client["size"] == before["size"] else None
     client = wait(current, "Guardian did not restore the owned fixture to its original workspace", timeout=12)
     assert client["pid"] == before["pid"] and client.get("stableId") == before.get("stableId")

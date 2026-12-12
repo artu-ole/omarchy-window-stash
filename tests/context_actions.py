@@ -114,10 +114,10 @@ def main():
 
         configure('presentation','bubbles');configure('scope','global')
         m=invocation_menu(rb,t.workspace+1);t.click(t.action('original')['rect'])
-        wait(lambda:h.client(b)['workspace']['id']==t.workspace,'Original-workspace action restored wrong destination')
+        wait(lambda:h.client(b)['workspace'].get('id')==t.workspace,'Original-workspace action restored wrong destination')
         rb=t.park(b);key='window:'+str(rb.get('stableId') or rb['id'])
         m=invocation_menu(rb,t.workspace+1);t.click(t.action('here')['rect'])
-        try:wait(lambda:h.client(b)['workspace']['id']==t.workspace+1,'Restore-here action ignored invoking workspace')
+        try:wait(lambda:h.client(b)['workspace'].get('id')==t.workspace+1,'Restore-here action ignored invoking workspace')
         except AssertionError:
             restore_diagnostics(rb,t.workspace+1,m)
             raise
@@ -164,7 +164,7 @@ def main():
         picker=t.surface()['picker'];m=open_menu({'x':picker['x'],'y':picker['y'],'width':80,'height':48})
         assert m['targetIds']==[record['id']]
         t.click(t.action('close')['rect'])
-        prompt=wait(lambda:next((c for c in h.read('clients') if c['title']==title+' save changes' and c['workspace']['id']==t.workspace),None),'Chooser close did not show Save prompt')
+        prompt=wait(lambda:next((c for c in h.read('clients') if c['title']==title+' save changes' and c['workspace'].get('id')==t.workspace),None),'Chooser close did not show Save prompt')
         assert shell('status')['dialog']=='' and not t.surface()['dialog']['visible'],'Picker obscured application Save prompt'
         h.dispatch('focus',window='address:'+prompt['address']);t.keys('-k','Escape')
         wait(lambda:not h.client(prompt['address']),'Save prompt Cancel failed');assert h.client(prompted)

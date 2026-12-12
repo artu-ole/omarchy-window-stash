@@ -21,7 +21,7 @@ def main():
     touched = set(); processes = []; addresses = []; output = None
     monitor = next(m for m in h.read('monitors') if m['focused'])
     pointer = Pointer(); workspace = 1000000+os.getpid()*10
-    assert all(w['id'] not in range(workspace,workspace+4) for w in h.read('workspaces'))
+    assert all(w.get('id') not in range(workspace,workspace+4) for w in h.read('workspaces'))
 
     def surface():
         return next(s for s in shell('status')['surfaces'] if s['screen'] == monitor['name'])

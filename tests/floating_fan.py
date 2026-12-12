@@ -18,7 +18,7 @@ def main():
     snapshot=command('list');settings=dict(snapshot['settings']);baseline={w['id'] for w in snapshot['windows']}
     positions=snapshot['positions'];monitor=next(m for m in h.read('monitors') if m['focused'])
     processes=[];addresses=[];output=None;changed=set();pointer=Pointer();workspace=1000000+os.getpid()*10
-    assert all(w['id'] not in range(workspace,workspace+3) for w in h.read('workspaces'))
+    assert all(w.get('id') not in range(workspace,workspace+3) for w in h.read('workspaces'))
     def surface():return next(s for s in shell('status')['surfaces'] if s['screen']==monitor['name'])
     def dock():return surface()['floatingDock']
     def point(x,y):
@@ -147,7 +147,7 @@ def main():
             under=spawn();target='address:'+under
             h.dispatch('window.float',window=target,action='on');h.dispatch('window.resize',window=target,x=640,y=420,relative=False)
             h.dispatch('window.move',window=target,x=monitor['x']+100,y=monitor['y']+100,relative=False)
-            app=wait(lambda:(c if (c:=h.client(under)) and c['workspace']['id']==workspace and c['floating']
+            app=wait(lambda:(c if (c:=h.client(under)) and c['workspace'].get('id')==workspace and c['floating']
                      and c['at']==[monitor['x']+100,monitor['y']+100] and c['size']==[640,420] else None),
                      'Outside-click application geometry did not settle')
             app_point=(app['at'][0]-monitor['x']+app['size'][0]/2,app['at'][1]-monitor['y']+app['size'][1]/2)

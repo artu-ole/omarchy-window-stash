@@ -66,7 +66,7 @@ def spawn_target(session, log):
     h.dispatch('window.float', window='address:'+address, action='on')
     h.dispatch('window.resize', window='address:'+address, x=width, y=height, relative=False)
     h.dispatch('window.move', window='address:'+address, x=x, y=y, relative=False)
-    wait(lambda: (c := h.client(address)) and c['workspace']['id'] == session.workspace
+    wait(lambda: (c := h.client(address)) and c['workspace'].get('id') == session.workspace
          and c['floating'] and c['at'] == [x,y] and c['size'] == [width,height], 'Input fixture geometry did not settle')
     return address
 
@@ -158,7 +158,7 @@ def main():
                                  and shell('status')['clickObserverActive'],'Escape recovery fan did not open')
                             empty=(area['x']+area['width']*.85,area['y']+area['height']*.85)
                             clients=[c for c in h.read('clients') if c.get('mapped')
-                                     and (c['workspace']['id']==session.workspace or c.get('pinned'))]
+                                     and (c['workspace'].get('id')==session.workspace or c.get('pinned'))]
                             assert all(not inside(empty,dict(x=c['at'][0]-session.monitor['x'],y=c['at'][1]-session.monitor['y'],
                                                             width=c['size'][0],height=c['size'][1])) for c in clients), 'Escape recovery requires unused desktop space'
                             session.move(*empty);session.pointer.button(True)

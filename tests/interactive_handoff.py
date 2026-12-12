@@ -128,7 +128,7 @@ def main(handoff_only=False):
                     session.addresses.append(dialog['address'])
                 wanted = session.workspace+1 if destination == 'current' else session.workspace
                 try:
-                    wait(lambda: h.client(address)['workspace']['id'] == wanted and h.client(dialog['address'])['workspace']['id'] == wanted,
+                    wait(lambda: h.client(address)['workspace'].get('id') == wanted and h.client(dialog['address'])['workspace'].get('id') == wanted,
                          'Modal fallback did not restore parent and exact child to '+destination, timeout=12)
                 except AssertionError:
                     print('Modal handoff diagnostics:', {'destination':destination, 'wanted':wanted, 'origin':record['origin'],
@@ -138,7 +138,7 @@ def main(handoff_only=False):
                     raise
                 wait(stopped, 'Modal fallback retained native input')
                 monitor.check();monitor_records(witness)
-                assert h.client(existing['address'])['workspace']['id'] == session.workspace+2, \
+                assert h.client(existing['address'])['workspace'].get('id') == session.workspace+2, \
                     'Modal handoff moved a pre-existing public transient'
                 assert not any(item['id'] == record['id'] for item in command('list')['windows']), 'Restored modal parent retained its stash record'
                 h.dispatch('window.close', window='address:'+dialog['address'])
@@ -183,7 +183,7 @@ def main(handoff_only=False):
             wait(lambda: not any(item['id'] == record['id'] for item in command('list')['windows']),
                  'Out-of-bounds popup retained its restored ledger record')
             monitor.check();monitor_records(witness)
-            assert h.client(existing['address'])['workspace']['id'] == session.workspace+2
+            assert h.client(existing['address'])['workspace'].get('id') == session.workspace+2
             print('PASS out-of-bounds popup restores its source; pre-existing public transients never move', flush=True)
             record = park(session, address)
             ready(session, record)

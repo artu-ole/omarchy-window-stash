@@ -485,7 +485,7 @@ def scrolling(session, directory, witness, observer):
             assert not saved['floating'] and saved['size'][0] == width
             pause_captures(session)
             command('restore', record['id'], '--to', 'original')
-            restored = wait(lambda: (value := h.client(address)) and value['workspace']['id'] == workspace and not value['floating'] and value,
+            restored = wait(lambda: (value := h.client(address)) and value['workspace'].get('id') == workspace and not value['floating'] and value,
                             'Aspect-resized scrolling source did not restore tiled')
             assert abs(restored['size'][0]-width) <= 1, ('Scrolling restore used preview width instead of original column pixels', width, restored['size'])
             h.eval('local w=hl.get_window('+json.dumps('address:'+address)+');for _,other in pairs(hl.get_workspace_windows(w.workspace)) do '

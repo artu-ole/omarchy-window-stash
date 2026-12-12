@@ -72,7 +72,7 @@ def spawn_color(session, color, app='org.windowstash.PreviewCapture', workspace=
                   'Color fixture did not map')
     address = client['address']
     session.addresses.append(address)
-    if client['workspace']['id'] != wanted:
+    if client['workspace'].get('id') != wanted:
         h.dispatch('window.move', window='address:'+address, workspace=str(wanted), follow=True)
     h.dispatch('window.float', window='address:'+address, action='on')
     h.dispatch('window.resize', window='address:'+address, x=640, y=420, relative=False)
@@ -441,7 +441,7 @@ def small_output(session):
     assert len(value['tiles']) == len(grouped), 'Scrolling replaced the group with a single carousel image'
     assert all(not tile['image']['captureActive'] for tile in value['tiles'] if not tile['visible']), 'Scrolled-away captures did not unload'
     click_tile(session, grouped[0])
-    wait(lambda: h.client(address)['workspace']['id'] == workspace, 'Overflow thumbnail did not restore its own window')
+    wait(lambda: h.client(address)['workspace'].get('id') == workspace, 'Overflow thumbnail did not restore its own window')
     assert all(h.client(w['address'])['workspace']['name'] == SPECIAL for w in grouped[1:]), 'Overflow restore restored an app neighbor'
     hidden(session)
     print('PASS bounded grouped overflow, wheel scrolling, visible-only captures and specific thumbnail restore on a small output', flush=True)
@@ -592,7 +592,7 @@ def main(with_small_output=False):
         hover(session, icon_ready(session, group_key), strip_record)
         captured_tiles(session, [strip_record, two, one])
         click_tile(session, two)
-        wait(lambda: h.client(green)['workspace']['id'] == session.workspace+1,
+        wait(lambda: h.client(green)['workspace'].get('id') == session.workspace+1,
              'Grouped thumbnail restore ignored the invoking workspace')
         assert h.client(red)['workspace']['name'] == SPECIAL and h.client(strip_blue)['workspace']['name'] == SPECIAL, \
             'Restoring one thumbnail restored its whole app group'
@@ -693,7 +693,7 @@ def main(with_small_output=False):
         time.sleep(.9)
         assert session.dock()['expanded'] and preview(session)['opened'], 'Preview hover let its floating fan fold'
         click_image(session)
-        wait(lambda: h.client(green)['workspace']['id'] == session.workspace, 'Expanded preview did not restore its selected window')
+        wait(lambda: h.client(green)['workspace'].get('id') == session.workspace, 'Expanded preview did not restore its selected window')
         wait(lambda: not session.dock()['expanded'] and not preview(session)['opened'],
              'Expanded preview restore left the floating fan over the restored application')
         assert h.client(blue)['workspace']['name'] == SPECIAL and h.client(extra)['workspace']['name'] == SPECIAL, \

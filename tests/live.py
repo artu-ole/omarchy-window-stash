@@ -171,7 +171,7 @@ def main():
     x11=spawn('Window Stash XWayland test',True)
     ident=stash(x11)
     command('restore',ident,'--to','current','--workspace',9)
-    assert h.client(x11)['workspace']['id']==9
+    assert h.client(x11)['workspace'].get('id')==9
     print('PASS XWayland minimize/restore',flush=True)
 
     h.dispatch('window.close',window='address:'+x11)
@@ -221,7 +221,7 @@ def main():
     ident=stash(native)
     h.dispatch('focus',workspace='10')
     command('restore',ident,'--to','original')
-    assert h.client(native)['workspace']['id']==9
+    assert h.client(native)['workspace'].get('id')==9
     ident=stash(native)
     h.dispatch('focus',workspace='10')
     configure('scope','workspace')
@@ -231,7 +231,7 @@ def main():
     shell('dismiss')
     configure('scope','global')
     command('restore-last')
-    assert h.client(native)['workspace']['id']==10
+    assert h.client(native)['workspace'].get('id')==10
     print('PASS original/current destinations and workspace scope',flush=True)
 
     # Actual keybindings: restore and stash through the compositor keyboard path.
@@ -244,7 +244,7 @@ def main():
         subprocess.run(['wtype','-M','logo','-s','60','-k','d','-s','60','-m','logo'],check=True)
         wait(lambda:h.client(native)['workspace']['name']=='special:window-stash','Super+D did not minimize')
         subprocess.run(['wtype','-M','logo','-s','60','-k','z','-s','60','-m','logo'],check=True)
-        wait(lambda:h.client(native)['workspace']['id']==10,'Super+Z did not restore')
+        wait(lambda:h.client(native)['workspace'].get('id')==10,'Super+Z did not restore')
     finally:h.eval('hl.config({input={resolve_binds_by_sym='+matching+'}})')
     print('PASS Super+D / Super+Z through virtual-keyboard keysym matching',flush=True)
 

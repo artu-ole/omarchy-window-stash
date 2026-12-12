@@ -82,7 +82,7 @@ def terminal(session, directory):
     session.keys('-M', 'ctrl', '-M', 'alt', '-k', 'Escape', '-m', 'alt', '-m', 'ctrl')
     wait(stopped, 'Default exit shortcut did not end Ghostty interaction')
     command('restore', record['id'], '--to', 'original')
-    wait(lambda: h.client(address)['workspace']['id'] == session.workspace, 'Ghostty did not restore after input')
+    wait(lambda: h.client(address)['workspace'].get('id') == session.workspace, 'Ghostty did not restore after input')
     assert h.client(address)['size'] == original[2], 'Interactive Ghostty restore lost its real window size'
     h.dispatch('window.close', window='address:'+address)
     wait(lambda: not h.client(address), 'Owned Ghostty fixture did not close')
@@ -159,7 +159,7 @@ addEventListener('resize',publish);publish();
     shell('dismiss')
     wait(stopped, executable+' input owner survived dismissal')
     command('restore', record['id'], '--to', 'original')
-    wait(lambda: h.client(address)['workspace']['id'] == session.workspace, executable+' did not restore')
+    wait(lambda: h.client(address)['workspace'].get('id') == session.workspace, executable+' did not restore')
     assert h.client(address)['size'] == original[2], executable+' restoration changed the original size'
     h.dispatch('window.close', window='address:'+address)
     wait(lambda: not h.client(address), executable+' fixture did not close')

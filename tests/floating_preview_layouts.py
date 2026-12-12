@@ -104,7 +104,7 @@ def captured(session, record):
 def spawn_tiled(session, color, workspace, app):
     address = spawn_color(session, color, app=app, workspace=workspace)
     h.dispatch('window.float', window='address:'+address, action='off')
-    wait(lambda: not h.client(address)['floating'] and h.client(address)['workspace']['id'] == workspace,
+    wait(lambda: not h.client(address)['floating'] and h.client(address)['workspace'].get('id') == workspace,
          'Fixture did not become a tiled window on its reserved workspace')
     return address
 
@@ -127,7 +127,7 @@ def resize_only_miniature(session, record):
 
 def restore_click(session, record, workspace, rect=None):
     session.click(rect or ready(session, record)['imageRect'])
-    wait(lambda: (client := h.client(record['address'])) and client['workspace']['id'] == workspace,
+    wait(lambda: (client := h.client(record['address'])) and client['workspace'].get('id') == workspace,
          'Tiled thumbnail did not restore onto its invoking workspace')
     drain()
     wait(lambda: record['id'] not in {item['id'] for item in command('list')['windows']}
@@ -187,7 +187,7 @@ def dwindle(session):
     target = next(tile for tile in tiles if tile['recordId'] == first['id'])
     restored = restore_click(session, first, destination, target['imageRect'])
     assert h.client(second_address)['workspace']['name'] == SPECIAL, 'Exact tiled restore restored a neighboring group member'
-    members = {client['address'] for client in h.read('clients') if client['workspace']['id'] == destination and not client['floating']}
+    members = {client['address'] for client in h.read('clients') if client['workspace'].get('id') == destination and not client['floating']}
     assert {anchor, first_address} <= members, ('Restored tile did not join the destination layout', members, restored)
     configure('grouping', 'window')
     captured(session, second)

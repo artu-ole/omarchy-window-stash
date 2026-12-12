@@ -186,7 +186,7 @@ def restore_click(session, records, locked):
     session.click(icon)
     wait(lambda: record['id'] not in ids(), 'An ordinary icon click did not restore with locked='+str(locked))
     client = h.client(record['address'])
-    assert client and client['workspace']['id'] == session.workspace, 'Icon click restored to another workspace'
+    assert client and client['workspace'].get('id') == session.workspace, 'Icon click restored to another workspace'
     assert ids() == before_ids-{record['id']}, 'An ordinary click changed a neighboring stashed window'
     records[-1] = session.park(record['address'])
     settled(session)

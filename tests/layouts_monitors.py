@@ -48,7 +48,7 @@ def main():
         h.dispatch('window.move',window='address:'+second,into_group=direction)
         assert len(h.client(second)['grouped'])==2,h.client(second)['grouped']
         ident=stash(second)
-        assert h.client(first)['workspace']['id']==9
+        assert h.client(first)['workspace'].get('id')==9
         command('restore',ident,'--to','current','--workspace',9)
         assert len(h.client(second)['grouped'])<=1
         print('PASS individual grouped-window stash',flush=True)
@@ -70,7 +70,7 @@ def main():
         wait(lambda:plugin_call('status').get('filteredCount')==1,'Switcher did not find parked window')
         assert plugin_call('status')['selectedAddress'].removeprefix('0x')==first.removeprefix('0x')
         plugin_call('commitSelected')
-        wait(lambda:h.client(first)['workspace']['id']==9,'Switcher did not restore parked client')
+        wait(lambda:h.client(first)['workspace'].get('id')==9,'Switcher did not restore parked client')
         assert not command('list')['windows']
         print('PASS existing window-switcher restore',flush=True)
 
@@ -120,7 +120,7 @@ def main():
         wait(lambda:len(h.read('monitors'))==len(monitors),'Output cleanup did not settle')
         h.dispatch('focus',monitor=monitors[0]['name']);h.dispatch('focus',workspace='9')
         command('restore',ident,'--to','original')
-        assert h.client(first)['workspace']['id']==9,h.client(first)
+        assert h.client(first)['workspace'].get('id')==9,h.client(first)
         assert h.client(first)['monitor']==monitors[0]['id']
         print('PASS disconnected-monitor origin fallback',flush=True)
 

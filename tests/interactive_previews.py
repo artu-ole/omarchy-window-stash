@@ -148,7 +148,7 @@ def main():
         value = show_controls(session, record)
         session.click(value['interaction']['restoreRect'])
         wait(stopped, 'Restore control retained the interaction worker')
-        wait(lambda: h.client(address)['workspace']['id'] == session.workspace, 'Restore control did not restore its own source')
+        wait(lambda: h.client(address)['workspace'].get('id') == session.workspace, 'Restore control did not restore its own source')
         assert h.client(address)['floating'] and h.client(address)['size'] == original[2], 'Restoring after interaction lost original floating size'
         record = park(session, address)
         ready(session, record)

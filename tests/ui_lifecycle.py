@@ -43,7 +43,7 @@ def main():
         t.pointer.click(*t.point(x-t.monitor['x']+width/2, y-t.monitor['y']+height/2))
         wait(lambda: h.client(second)['title'] == second_title+' clicked', 'Bubble surface swallowed an outside click')
         t.click(t.icon(key))
-        wait(lambda: h.client(first)['workspace']['id'] == t.workspace, 'Bubble click did not restore its window')
+        wait(lambda: h.client(first)['workspace'].get('id') == t.workspace, 'Bubble click did not restore its window')
         wait(lambda: all(w['id'] != record['id'] for w in command('list')['windows']), 'Restored bubble kept its stash record')
         assert h.client(first)['floating'] and h.client(first)['at'] == [x, y] and h.client(first)['size'] == [width, height]
         print('PASS bubble input passthrough, direct restoration and floating geometry', flush=True)
@@ -60,7 +60,7 @@ def main():
         t.keys(first_title)
         wait(lambda: t.surface()['pickerCount'] == 1, 'Chooser keyboard search failed')
         t.keys('-k', 'Return')
-        wait(lambda: h.client(first)['workspace']['id'] == t.workspace, 'Chooser Enter did not restore the filtered window')
+        wait(lambda: h.client(first)['workspace'].get('id') == t.workspace, 'Chooser Enter did not restore the filtered window')
         assert h.client(second)['workspace']['name'] == SPECIAL, 'Chooser restored an unselected app window'
         wait(lambda: not t.surface()['dialog']['visible'], 'Chooser remained over the restored window')
         print('PASS grouped chooser keyboard focus, search and specific Enter restoration', flush=True)
@@ -77,7 +77,7 @@ def main():
         assert t.menu()['targetIds'] == [record['id']]
         assert t.menu()['workspace'] == t.workspace+1
         t.click(t.action('original')['rect'])
-        wait(lambda: h.client(first)['workspace']['id'] == t.workspace, 'Context action ignored the original workspace')
+        wait(lambda: h.client(first)['workspace'].get('id') == t.workspace, 'Context action ignored the original workspace')
         assert h.client(second)['workspace']['name'] == SPECIAL, 'Original restore touched another stashed window'
         assert not shell('status')['error'], shell('status')['error']
         print('PASS icon-specific original-workspace restore from another workspace', flush=True)

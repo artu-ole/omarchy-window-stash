@@ -24,7 +24,7 @@ def main():
     output = None
     rule_key = '__window_stash_width_test_' + str(os.getpid())
     base = 1000000 + os.getpid()*10
-    assert all(w['id'] not in range(base, base+10) for w in h.read('workspaces'))
+    assert all(w.get('id') not in range(base, base+10) for w in h.read('workspaces'))
 
     def command(*arguments):
         result = subprocess.run([*controller, *map(str, arguments)], capture_output=True, text=True, check=True)
@@ -55,7 +55,7 @@ def main():
         command('restore', ident, '--to', 'original' if original else 'current',
                 '--monitor', output, '--workspace', destination)
         client = h.client(address)
-        assert client['workspace']['id'] == destination, client
+        assert client['workspace'].get('id') == destination, client
         assert not client['floating'], client
         assert abs(client['size'][0]-width) <= 1, (width, client['size'][0])
         h.eval('''local w=hl.get_window(%s)

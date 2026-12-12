@@ -115,12 +115,14 @@ ShellRoot {
     return null
   }
   function separateHandles() {
-    var handles=one().details().resizeRects,corners=handles.slice(0,4),edges=handles.slice(4)
-    edges.forEach(function(edge) {corners.forEach(function(corner) {
-      var a=edge.rect,b=corner.rect
-      check(Math.min(a.x+a.width,b.x+b.width)-Math.max(a.x,b.x)<.001 || Math.min(a.y+a.height,b.y+b.height)-Math.max(a.y,b.y)<.001,
-        "An edge handle overlaps a corner on an extreme shape: "+edge.corner+"/"+corner.corner)
-    })})
+    const handles = one().details().resizeRects
+    for (const edge of handles.slice(4)) {
+      for (const corner of handles.slice(0,4)) {
+        const a = edge.rect, b = corner.rect
+        check(Math.min(a.x+a.width,b.x+b.width)-Math.max(a.x,b.x)<.001 || Math.min(a.y+a.height,b.y+b.height)-Math.max(a.y,b.y)<.001,
+          "An edge handle overlaps a corner on an extreme shape: "+edge.corner+"/"+corner.corner)
+      }
+    }
   }
   Timer {
     interval:45;repeat:true;running:true

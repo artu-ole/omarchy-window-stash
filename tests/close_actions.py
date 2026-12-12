@@ -18,7 +18,7 @@ def main():
     baseline={w['id'] for w in command('list')['windows']}
     workspace=1000000+os.getpid()*10;monitor=next(m for m in h.read('monitors') if m['focused'])
     processes=[];addresses=[]
-    assert all(w['id'] not in (workspace,workspace+1) for w in h.read('workspaces'))
+    assert all(w.get('id') not in (workspace,workspace+1) for w in h.read('workspaces'))
     with tempfile.TemporaryDirectory(prefix='stash-close-live-') as directory:
         directory=Path(directory);config=directory/'shell.json'
         def settings(scope):config.write_text(json.dumps({'plugins':[{'id':'community.window-stash','scope':scope}]}))
@@ -71,14 +71,14 @@ raise SystemExit(stash.main())
             h.dispatch('window.float',window='address:'+a,action='on')
             h.dispatch('window.resize',window='address:'+a,x=610,y=390,relative=False)
             ident=park(a);r=run(*close_args(ident))
-            assert h.client(a) and h.client(a)['workspace']['id']==workspace,r
+            assert h.client(a) and h.client(a)['workspace'].get('id')==workspace,r
             assert all(w['id']!=ident for w in run('list')['windows'])
             prompt=wait(lambda:next((c for c in h.read('clients') if c['title']==title+' save changes'),None),'Save prompt was not presented')
-            assert prompt['workspace']['id']==workspace,'Save prompt remained hidden in the stash'
+            assert prompt['workspace'].get('id')==workspace,'Save prompt remained hidden in the stash'
             h.dispatch('focus',window='address:'+prompt['address'])
             subprocess.run(['wtype','-k','Escape'],check=True)
             wait(lambda:not h.client(prompt['address']),'Cancel did not dismiss save prompt')
-            assert h.client(a) and h.client(a)['workspace']['id']==workspace,'Cancel lost the surviving window'
+            assert h.client(a) and h.client(a)['workspace'].get('id')==workspace,'Cancel lost the surviving window'
             print('PASS surviving windows and save prompt restored, Cancel preserves usable application',flush=True)
 
             h.dispatch('focus',workspace=str(workspace));a,_=spawn();ia=park(a)

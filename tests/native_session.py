@@ -21,7 +21,7 @@ class NativeSession:
         self.baseline={w['id'] for w in self.snapshot['windows']}
         self.monitor=next(m for m in h.read('monitors') if m['focused'])
         self.workspace=1000000+os.getpid()*10
-        assert all(w['id'] not in range(self.workspace,self.workspace+5) for w in h.read('workspaces'))
+        assert all(w.get('id') not in range(self.workspace,self.workspace+5) for w in h.read('workspaces'))
         self.processes=[];self.addresses=[];self.outputs=[];self.touched={};self.pointer=Pointer()
         shell('dismiss');configure('scope','workspace');configure('grouping','window')
         h.dispatch('focus',workspace=str(self.workspace))
@@ -58,7 +58,7 @@ class NativeSession:
         self.processes.append(p)
         c=wait(lambda:next((c for c in h.read('clients') if c['title']==title),None),'Native test window missing')
         self.addresses.append(c['address'])
-        if c['workspace']['id']!=wanted:
+        if c['workspace'].get('id')!=wanted:
             h.dispatch('window.move',window='address:'+c['address'],workspace=str(wanted),follow=True)
         return c['address'],title
     def park(self,address):

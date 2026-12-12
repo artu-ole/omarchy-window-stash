@@ -211,7 +211,7 @@ def gtk(session, directory, witness, observer):
     print('PASS Stop, passive preview resizing and outside click retain fullscreen content and unchanged source geometry', flush=True)
 
     h.dispatch('focus', window='address:'+address)
-    wait(lambda: h.client(address)['workspace']['id'] == session.workspace and modes(address) == (0, 0),
+    wait(lambda: h.client(address)['workspace'].get('id') == session.workspace and modes(address) == (0, 0),
          'Activating passive picture-in-picture did not restore its exact window through the shell')
     observer.check()
     assert 'window-stash-restore>>'+record['id'] in observer.buffer, 'Passive fullscreen activation did not use the owned restoration event'
@@ -241,7 +241,7 @@ def gtk(session, directory, witness, observer):
     assert modes(address) == (0, 2), 'Lease expiry collapsed passive picture-in-picture content'
     assert_source(record, before)
     command('restore', record['id'], '--to', 'original')
-    wait(lambda: modes(address) == (0, 0) and h.client(address)['workspace']['id'] == session.workspace,
+    wait(lambda: modes(address) == (0, 0) and h.client(address)['workspace'].get('id') == session.workspace,
          'Expired fullscreen lease could not be restored normally')
     print('PASS abandoned input expires without collapsing passive fullscreen; ordinary restoration still clears the temporary mode', flush=True)
 
@@ -254,7 +254,7 @@ def gtk(session, directory, witness, observer):
     wait_fullscreen(record)
     h.dispatch('focus', window='address:'+address)
     wait(stopped, 'Explicit focus did not end mouse-only fullscreen interaction')
-    wait(lambda: h.client(address)['workspace']['id'] == session.workspace and modes(address) == (0, 0),
+    wait(lambda: h.client(address)['workspace'].get('id') == session.workspace and modes(address) == (0, 0),
          'Explicit window-manager focus was swallowed by a mouse-only input acknowledgement')
     monitor_records(witness);observer.check()
     configure('floatingPreviewKeyboard', 'click')
@@ -274,7 +274,7 @@ def gtk(session, directory, witness, observer):
     wait_fullscreen(record)
     stop()
     command('restore', record['id'], '--to', 'original')
-    wait(lambda: h.client(address)['workspace']['id'] == session.workspace and modes(address) == (2, 2),
+    wait(lambda: h.client(address)['workspace'].get('id') == session.workspace and modes(address) == (2, 2),
          'Contained fullscreen cleanup lost the original pre-stash fullscreen snapshot')
     h.dispatch('window.fullscreen_state', window='address:'+address, internal=0, client=0, action='set')
     print('PASS original pre-stash fullscreen state survives temporary confined fullscreen and is reapplied on restore', flush=True)
@@ -482,7 +482,7 @@ def browser(session, directory, executable, witness, observer, pointer_only=True
         stop()
     command('restore', record['id'], '--to', 'original')
     restored_modes = record['fullscreen'], record['fullscreenClient']
-    wait(lambda: h.client(address)['workspace']['id'] == session.workspace and modes(address) == restored_modes,
+    wait(lambda: h.client(address)['workspace'].get('id') == session.workspace and modes(address) == restored_modes,
          'Browser restoration retained temporary fullscreen')
     wait(lambda: not page_state(address, title)['fullscreen'], 'Restored browser retained DOM video fullscreen')
     assert h.client(address)['size'] == before[2]
@@ -512,7 +512,7 @@ def browser(session, directory, executable, witness, observer, pointer_only=True
         wait(lambda: page_state(address, title)['time'] > frame+.2, 'Passive app-origin fullscreen exit stalled actual video')
         monitor_records(witness);observer.check()
     command('restore', record['id'], '--to', 'original')
-    wait(lambda: h.client(address)['workspace']['id'] == session.workspace
+    wait(lambda: h.client(address)['workspace'].get('id') == session.workspace
          and modes(address) == (record['fullscreen'], record['fullscreenClient']),
          'Passive app exit polluted the original fullscreen restoration snapshot')
     assert h.client(address)['size'] == before[2]
@@ -547,7 +547,7 @@ def desktop_browser(session, address, title, control, executable, witness, obser
     assert_source(record, before)
     state = page_state(address, title)
     source_point(session, record, inset_x+state['button'][0], inset_y+state['button'][1])
-    wait(lambda: h.client(address)['workspace']['id'] == session.workspace and modes(address) == (2, 2),
+    wait(lambda: h.client(address)['workspace'].get('id') == session.workspace and modes(address) == (2, 2),
          'Explicit Desktop fullscreen did not restore the full application normally', timeout=12)
     wait(stopped, 'Desktop fullscreen fallback retained miniature input')
     try:

@@ -57,7 +57,7 @@ def main():
                     def restored():
                         client = h.client(address)
                         return client if (client and not client["floating"]
-                                          and client["workspace"]["id"] == session.workspace
+                                          and client["workspace"].get('id') == session.workspace
                                           and all(abs(a-b) <= 1 for a, b in zip(client["size"], before["size"]))) else None
                     wait(restored, "Original narrow tiled geometry did not restore")
                     assert not any(item["id"] == record["id"] for item in command("list")["windows"])

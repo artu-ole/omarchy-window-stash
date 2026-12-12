@@ -54,7 +54,7 @@ def main():
         session.keys("-k", "Escape")
         restored, neighbor = survivors
         h.dispatch("focus", window="address:"+restored["address"])
-        wait(lambda: h.client(restored["address"])["workspace"]["id"] == session.workspace
+        wait(lambda: h.client(restored["address"])["workspace"].get('id') == session.workspace
              and all(record["id"] != restored["id"] for record in command("list")["windows"]),
              "A completed close guard blocked deliberate external activation")
         assert h.client(neighbor["address"])["workspace"]["name"] == SPECIAL

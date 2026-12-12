@@ -127,7 +127,7 @@ def column_width(address):
 
 
 def assert_column(record, client, references):
-    members = [item for item in h.read('clients') if item['workspace']['id'] == record['origin']['id'] and not item['floating']]
+    members = [item for item in h.read('clients') if item['workspace'].get('id') == record['origin']['id'] and not item['floating']]
     assert len(members) in (1, 2), ('Unexpected owned scrolling topology during restoration', members)
     # Hyprland 0.56 removes the inner gap when a full-width column is alone;
     # fullscreen_on_one_column can also force that sole column to fill the view.

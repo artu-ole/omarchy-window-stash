@@ -19,7 +19,7 @@ def main():
     snapshot=command('list');settings=dict(snapshot['settings']);baseline={w['id'] for w in snapshot['windows']}
     monitor=next(m for m in h.read('monitors') if m['focused'])
     processes=[];addresses=[];workspace=1000000+os.getpid()*10;pointer=Pointer()
-    assert all(w['id']!=workspace for w in h.read('workspaces'))
+    assert all(w.get('id')!=workspace for w in h.read('workspaces'))
     def surface():return next(s for s in shell('status')['surfaces'] if s['screen']==monitor['name'])
     def dock():return surface()['floatingDock']
     def point(x,y):

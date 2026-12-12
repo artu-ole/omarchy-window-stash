@@ -20,7 +20,7 @@ def main():
     monitor=next(m for m in h.read('monitors') if m['focused'])
     workspace=1000000+os.getpid()*10
     fixture_workspace=workspace
-    assert all(w['id'] not in range(workspace,workspace+2) for w in h.read('workspaces'))
+    assert all(w.get('id') not in range(workspace,workspace+2) for w in h.read('workspaces'))
     processes=[];addresses=[];output=None;bar=None;pointer=Pointer()
 
     def surface():return next(s for s in shell('status')['surfaces'] if s['screen']==monitor['name'])
@@ -38,7 +38,7 @@ def main():
             env=dict(os.environ,GDK_BACKEND='wayland',PYTHONDONTWRITEBYTECODE='1'),stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
         processes.append(p)
         c=wait(lambda:next((c for c in h.read('clients') if c['title']==title),None),'Test window missing')
-        if c['workspace']['id']!=fixture_workspace:
+        if c['workspace'].get('id')!=fixture_workspace:
             h.dispatch('window.move',window='address:'+c['address'],workspace=str(fixture_workspace),follow=True)
         addresses.append(c['address']);return c['address']
     def park(address,count):

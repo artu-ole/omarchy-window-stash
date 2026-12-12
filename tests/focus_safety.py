@@ -79,7 +79,7 @@ def main():
             print('PASS '+mode+':30 rapid Settings/context/group-picker dismissals preserve all exact private records', flush=True)
         configure('grouping', 'window')
         h.dispatch('focus', window='address:'+addresses[0])
-        wait(lambda: h.client(addresses[0])['workspace']['id'] == session.workspace
+        wait(lambda: h.client(addresses[0])['workspace'].get('id') == session.workspace
              and all(record['id'] != records[0]['id'] for record in command('list')['windows']),
              'Explicit external activation no longer restores its intended window')
         assert {record['id'] for record in command('list')['windows']} == baseline-{records[0]['id']}
