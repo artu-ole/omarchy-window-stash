@@ -78,14 +78,16 @@ def select_payload(session,address,pid,names,record=None):
     return dict(count=int(ipc(pid,'selectionCount')),names=selected_names(pid))
 
 
-def probe(source_preview,target_preview,index,*,multi=False,mouse_only=False,active_target=False):
+def probe(source_preview,target_preview,index,*,multi=False,mouse_only=False,active_target=False,always=False):
     case=('preview' if source_preview else 'public')+'-to-'+('preview' if target_preview else 'public')
     result={'case':case,'sourcePreview':source_preview,'targetPreview':target_preview,
-            'multi':multi,'mouseOnly':mouse_only,'targetInitiallyActivated':target_preview and active_target}
+            'multi':multi,'mouseOnly':mouse_only,'always':always,'targetInitiallyActivated':target_preview and active_target}
     with tempfile.TemporaryDirectory(prefix='flea-brave-dnd-'+str(index)+'-') as temporary, NativeSession() as session:
         directory=Path(temporary)
         try:
             configure_preview()
+            if always:
+                configure('floatingPreviewInteraction','always')
             configure('floatingPreviewKeyboard','mouse' if mouse_only else 'click')
             session.spawn(app='org.windowstash.FleaBraveDNDWitness')
             folder=directory/'Flea drag folder'
@@ -111,8 +113,17 @@ def probe(source_preview,target_preview,index,*,multi=False,mouse_only=False,act
                     browser.stash(x=1000,y=100,width=800)
                 else:
                     browser.stash(x=1000,y=100,width=800,activate=False)
+            if always and (source_record or browser.record):
+                wanted={r['id'] for r in (source_record,browser.record) if r}
+                def scene_ready():
+                    drops=shell('status')['previewDrops']
+                    return (drops['status'].get('sceneOwner') and not drops['error']
+                            and wanted <= {t['id'] for t in drops['targets'] if t['eligible']}
+                            and drops['status'].get('count',0)>=len(wanted))
+                wait(scene_ready,'Always scene did not register the test previews')
             if source_preview:
-                start(session,source_record)
+                if not always:
+                    start(session,source_record)
                 if multi and not mouse_only:
                     result['selection']=select_payload(session,flea_address,pid,names,source_record)
                 if multi:
@@ -154,7 +165,7 @@ def probe(source_preview,target_preview,index,*,multi=False,mouse_only=False,act
                 ('File drag changed source geometry or workspace',result['sourceBefore'],result['sourceAfter'])
             assert result['targetBefore']==result['targetAfter'], \
                 ('File drag changed target geometry or workspace',result['targetBefore'],result['targetAfter'])
-            if source_record:
+            if source_record and not always:
                 assert result['interaction'], 'Completed file drag ended the source preview interaction'
             assert_drop_coordinates(received)
             for record in (source_record,browser.record):
@@ -173,14 +184,14 @@ def probe(source_preview,target_preview,index,*,multi=False,mouse_only=False,act
 
 
 @desktop_test('Isolated actual Flea and Brave drag/drop matrix')
-def main(multi=False,mouse_only=False,active_target=False,output=None):
+def main(multi=False,mouse_only=False,active_target=False,output=None,always=False):
     require_private()
     assert not command('list')['windows']
     require_drag_bridge()
     values=[]
     try:
         for index,(source,target) in enumerate(((False,False),(True,False),(False,True),(True,True))):
-            values.append(probe(source,target,index,multi=multi,mouse_only=mouse_only,active_target=active_target))
+            values.append(probe(source,target,index,multi=multi,mouse_only=mouse_only,active_target=active_target,always=always))
             assert stopped() and not command('list')['windows']
     finally:
         if output:
@@ -197,8 +208,11 @@ if __name__=='__main__':
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--multi',action='store_true',help='Physically select and drop both disposable text files')
     parser.add_argument('--mouse-only',action='store_true',help='Use pointer-only preview input; preselect files publicly')
+    parser.add_argument('--always',action='store_true',help='Use Always interactive previews without explicit activation')
     parser.add_argument('--active-target',action='store_true',
                         help='Initially activate the destination; selecting the source may end or replace its input owner')
     parser.add_argument('--output',type=Path,help='Optional result JSON outside the source checkout; default is stdout only')
     args=parser.parse_args()
-    main(args.multi,args.mouse_only,args.active_target,args.output)
+    if args.always and args.active_target:
+        parser.error('--active-target applies only to manual activation')
+    main(args.multi,args.mouse_only,args.active_target,args.output,args.always)

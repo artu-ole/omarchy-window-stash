@@ -11,14 +11,13 @@ import subprocess
 import tempfile
 import time
 import uuid
-from urllib.parse import unquote
 
 from live import command, configure, h, shell, wait
 from bridge import BridgeManager
 from desktop_test import desktop_test
 from floating_preview_aspect import pause_captures
 from floating_previews import card, park, seed
-from interactive_apps import spawn
+from interactive_apps import logged_page_state, spawn
 from interactive_previews import active, start, stopped
 from native_session import NativeSession
 from preview import API, PreviewBridge
@@ -131,17 +130,7 @@ addEventListener('resize',publish);publish();
         time.sleep(.4)
 
     def state(self):
-        # Hyprland limits reported window titles to 512 characters. Keep the
-        # complete DOM/file observations in the disposable browser's stderr.
-        marker = self.title + '|'
-        for line in reversed(self.log.read_text(errors='replace').splitlines()):
-            _, found, payload = line.partition(marker)
-            if found:
-                try:
-                    return json.JSONDecoder().raw_decode(unquote(payload))[0]
-                except ValueError:
-                    continue
-        return None
+        return logged_page_state(self.log, self.title)
 
     def point(self,name,*,preview=None):
         """Map DOM rectangle center through actual client chrome and preview size."""

@@ -89,6 +89,19 @@ def terminal(session, directory):
     print('PASS actual Ghostty input: UTF-8 text, Ctrl+A, Escape, default exit shortcut and exact floating restoration', flush=True)
 
 
+def logged_page_state(log, title):
+    # Browser console observations can include long data or change every frame.
+    # A stable window title keeps instrumentation out of the compositor event loop.
+    for line in reversed(log.read_text(errors='replace').splitlines()):
+        _, found, payload = line.partition(title+'|')
+        if found:
+            try:
+                return json.JSONDecoder().raw_decode(unquote(payload))[0]
+            except ValueError:
+                continue
+    return None
+
+
 def page_state(address, title):
     text = h.client(address)['title']
     if title+'|' not in text:

@@ -19,7 +19,7 @@ import uuid
 
 from desktop_test import desktop_test
 from floating_previews import card, drag, park, ready, seed
-from interactive_apps import page_state, spawn as spawn_app
+from interactive_apps import logged_page_state, spawn as spawn_app
 from interactive_bridge import begin as native_begin, events, local_point, native_status, spawn_fixture
 from interactive_handoff import Events, monitor_records, source_point
 from interactive_previews import active, assert_source, interaction, source_click, start, stopped
@@ -321,42 +321,52 @@ def browser_page(path, title):
 header{height:120px;background:#2053d8;padding:20px}button{font:20px sans-serif;height:64px;width:260px}#passive{width:180px}
 main{padding:28px}video{width:640px;height:360px;background:#24ac60;object-fit:contain}
 video:fullscreen{width:100%;height:100%;background:black}
-</style><header>Website navigation <button>Fullscreen video</button><button id="ordinary">Ordinary control</button><button id="passive">Auto-exit video</button></header>
+</style><header>Website navigation <button>Fullscreen video</button><button id="ordinary">Play / Pause</button><button id="passive">Auto-exit video</button></header>
 <main><video autoplay muted playsinline controls></video><p>Website controls outside the video</p></main>
 <script>
-const title='''+json.dumps(title)+''';const video=document.querySelector('video');
+const title='''+json.dumps(title)+''';document.title=title;const video=document.querySelector('video');
 const canvas=document.createElement('canvas');canvas.width=640;canvas.height=360;
 const context=canvas.getContext('2d');let frame=0,clicks=0;
 function draw(){context.fillStyle='#24ac60';context.fillRect(0,0,640,360);
  context.fillStyle='#fff';context.fillRect((frame++*8)%640,150,24,60)}
 draw();video.srcObject=canvas.captureStream(15);video.play();setInterval(draw,66);
 function publish(){const r=video.getBoundingClientRect(),b=document.querySelector('button').getBoundingClientRect(),o=document.querySelector('#ordinary').getBoundingClientRect(),p=document.querySelector('#passive').getBoundingClientRect();
- document.title=title+'|'+encodeURIComponent(JSON.stringify({fullscreen:!!document.fullscreenElement,
+ console.info(title+'|'+encodeURIComponent(JSON.stringify({fullscreen:!!document.fullscreenElement,
  element:document.fullscreenElement?.tagName||'',width:innerWidth,height:innerHeight,
- video:[r.x,r.y,r.width,r.height],button:[b.x+b.width/2,b.y+b.height/2],ordinary:[o.x+o.width/2,o.y+o.height/2],passive:[p.x+p.width/2,p.y+p.height/2],clicks:clicks,ready:video.readyState,time:video.currentTime}));}
+ video:[r.x,r.y,r.width,r.height],button:[b.x+b.width/2,b.y+b.height/2],ordinary:[o.x+o.width/2,o.y+o.height/2],passive:[p.x+p.width/2,p.y+p.height/2],clicks:clicks,paused:video.paused,ready:video.readyState,time:video.currentTime})));}
 document.querySelector('button').onclick=()=>{video.play();video.requestFullscreen().then(publish)};
-document.querySelector('#ordinary').onclick=()=>{clicks++;publish()};
+document.querySelector('#ordinary').onclick=()=>{clicks++;if(video.paused){video.play().then(publish)}else{video.pause();publish()}};
 document.querySelector('#passive').onclick=()=>{video.play();video.requestFullscreen().then(()=>{publish();setTimeout(()=>document.exitFullscreen().then(publish),4000)})};
 document.addEventListener('fullscreenchange',publish);addEventListener('resize',publish);
 video.addEventListener('loadeddata',publish);setInterval(publish,250);publish();
 </script>''')
 
 
-def browser(session, directory, executable, witness, observer, pointer_only=True, desktop_only=False, original_maximized=False):
-    configure('floatingPreviewFullscreen', 'preview')
+def spawn_video(session, directory, executable):
     title = 'Stash contained '+executable+' '+str(os.getpid())
     page = directory/(executable+'-fullscreen.html')
     browser_page(page, title)
     argv = [executable, '--user-data-dir='+str(directory/(executable+'-profile')), '--no-first-run',
-            '--no-default-browser-check', '--disable-background-networking', '--disable-component-update',
+            '--no-default-browser-check', '--enable-logging=stderr', '--disable-background-networking', '--disable-component-update',
             '--disable-sync', '--password-store=basic', '--disable-features=MediaRouter', '--ozone-platform=wayland', '--no-sandbox',
             '--app='+page.as_uri(), '--class=org.windowstash.ContainedBrowser']
     if os.environ.get('WINDOW_STASH_FULLSCREEN_TRACE') == '1':
-        argv += ['--enable-logging=stderr', '--vmodule=wayland_toplevel_window=3,wayland_window=3']
-    address = spawn_app(session, argv, title, directory/(executable+'.stderr'))
-    state = wait(lambda: (value := page_state(address, title)) and value['ready'] >= 2
+        argv += ['--vmodule=wayland_toplevel_window=3,wayland_window=3']
+    log = directory/(executable+'.stderr')
+    address = spawn_app(session, argv, title, log)
+
+    def read_page():
+        return logged_page_state(log, title)
+
+    wait(lambda: (value := read_page()) and value['ready'] >= 2
                  and value['width'] == h.client(address)['size'][0] and value,
                  'Local video did not start at its configured size in '+executable)
+    return address, read_page
+
+
+def browser(session, directory, executable, witness, observer, pointer_only=True, desktop_only=False, original_maximized=False):
+    configure('floatingPreviewFullscreen', 'preview')
+    address, read_page = spawn_video(session, directory, executable)
     if desktop_only:
         control, _ = session.spawn(app='org.windowstash.ContainedBrowserControl')
         if original_maximized:
@@ -364,7 +374,7 @@ def browser(session, directory, executable, witness, observer, pointer_only=True
             # the precondition only after every visible fixture is mapped.
             h.dispatch('window.fullscreen_state', window='address:'+address, internal=1, client=1, action='set')
             wait(lambda: modes(address) == (1, 1), 'Original browser maximize did not settle')
-        desktop_browser(session, address, title, control, executable, witness, observer,
+        desktop_browser(session, address, read_page, control, executable, witness, observer,
                         expected_original=(1,1) if original_maximized else None)
         return
     record = park(session, address)
@@ -377,45 +387,45 @@ def browser(session, directory, executable, witness, observer, pointer_only=True
         start(session, record)
         baseline = wait(lambda: (colors := pixel_colors(session, record))[1] > .05 and colors,
                         'Browser preview did not show the website navigation before fullscreen')
-        state = page_state(address, title)
+        state = read_page()
         inset_x = max(0, (before[2][0]-state['width'])/2)
         inset_y = max(0, before[2][1]-state['height'])
         if pointer_only:
             source_point(session, record, inset_x+state['ordinary'][0], inset_y+state['ordinary'][1])
-            wait(lambda: page_state(address, title)['clicks'] == 1, 'Mouse-only ordinary browser control did not receive input')
+            wait(lambda: read_page()['clicks'] == 1, 'Mouse-only ordinary browser control did not receive input')
             time.sleep(.65)
             assert active(record), 'A normal mouse-only browser click promoted the hidden application'
             assert_source(record, before)
             assert modes(address) == (0, 0)
             assert h.read('activewindow').get('address') == control, 'Mouse-only browser input stole the visible keyboard target'
-            state = page_state(address, title)
+            state = read_page()
         source_point(session, record, inset_x+state['button'][0], inset_y+state['button'][1])
-        wait(lambda: (value := page_state(address, title)) and value['fullscreen'] and value['element'] == 'VIDEO',
+        wait(lambda: (value := read_page()) and value['fullscreen'] and value['element'] == 'VIDEO',
              'Actual video Fullscreen API request did not complete in '+executable)
         wait_fullscreen(record)
         confined(record, before, witness, observer)
         colors = wait(lambda: (value := pixel_colors(session, record))[0] > max(.65, baseline[0]+.15)
                       and value[1] < .005 and value,
                       'Fullscreen video did not replace website UI throughout the preview in '+executable)
-        frame = page_state(address, title)['time']
-        wait(lambda: page_state(address, title)['time'] > frame+.2, 'Actual fullscreen video stopped playback in '+executable)
+        frame = read_page()['time']
+        wait(lambda: read_page()['time'] > frame+.2, 'Actual fullscreen video stopped playback in '+executable)
         assert_source(record, before)
         if pointer_only:
             assert not interaction()['status']['status']['keyboardFocused'], 'Mouse-only video fullscreen stole keyboard focus'
             assert h.read('activewindow').get('address') == control, 'Mouse-only fullscreen changed the real keyboard target'
             configure('floatingPreviewKeyboard', 'click')
             wait(stopped, 'Changing keyboard permission did not finish the previous interaction')
-            assert page_state(address, title)['fullscreen'], 'Changing keyboard permission collapsed passive fullscreen'
-            assert modes(address) == (0, 2), ('Keyboard permission change altered the contained client state', modes(address), page_state(address, title))
+            assert read_page()['fullscreen'], 'Changing keyboard permission collapsed passive fullscreen'
+            assert modes(address) == (0, 2), ('Keyboard permission change altered the contained client state', modes(address), read_page())
             start(session, record)
-            assert modes(address) == (0, 2), ('Re-entering interaction altered the contained client state', modes(address), page_state(address, title))
+            assert modes(address) == (0, 2), ('Re-entering interaction altered the contained client state', modes(address), read_page())
             input_focus(session, record)
-            assert modes(address) == (0, 2), ('Acquiring keyboard focus altered the contained client state', modes(address), page_state(address, title))
+            assert modes(address) == (0, 2), ('Acquiring keyboard focus altered the contained client state', modes(address), read_page())
         if os.environ.get('WINDOW_STASH_FULLSCREEN_TRACE') == '1':
             print('Before browser Escape pending fullscreen:', h.call('repl', 'return '+API+'.status().pendingFullscreen'), flush=True)
         session.keys('-k', 'Escape')
         try:
-            wait(lambda: not page_state(address, title)['fullscreen'], 'Escape did not exit real video fullscreen in '+executable)
+            wait(lambda: not read_page()['fullscreen'], 'Escape did not exit real video fullscreen in '+executable)
         except AssertionError:
             registry = h.call('repl', 'local s='+API+'.status(); local out={};for _,v in ipairs(s.fullscreenWindows) do '
                              'out[#out+1]=string.format("%s:%d:%d",v.id,v.client,v.originalClient) end;return table.concat(out,",")')
@@ -432,13 +442,13 @@ def browser(session, directory, executable, witness, observer, pointer_only=True
         session.keys('-k', 'F11')
         wait_fullscreen(record)
         confined(record, before, witness, observer)
-        assert not page_state(address, title)['fullscreen'], 'Browser F11 unexpectedly fullscreened a page element'
+        assert not read_page()['fullscreen'], 'Browser F11 unexpectedly fullscreened a page element'
         session.keys('-k', 'F11')
         browser_exit_modes(record)
         key_fullscreen(session)
         wait_fullscreen(record)
         confined(record, before, witness, observer)
-        assert not page_state(address, title)['fullscreen'], 'Stock Super+F unexpectedly fullscreened a page element'
+        assert not read_page()['fullscreen'], 'Stock Super+F unexpectedly fullscreened a page element'
         key_fullscreen(session)
         browser_exit_modes(record)
         assert_source(record, before)
@@ -446,16 +456,16 @@ def browser(session, directory, executable, witness, observer, pointer_only=True
 
         # Re-enter through the browser's genuine fullscreen button, then leave
         # interaction: the video remains picture-in-picture while input is released.
-        state = page_state(address, title)
+        state = read_page()
         inset_x = max(0, (before[2][0]-state['width'])/2)
         inset_y = max(0, before[2][1]-state['height'])
         source_point(session, record, inset_x+state['button'][0], inset_y+state['button'][1])
-        wait(lambda: page_state(address, title)['fullscreen'], 'Video did not re-enter fullscreen')
+        wait(lambda: read_page()['fullscreen'], 'Video did not re-enter fullscreen')
         stop()
-        assert modes(address) == (0, 2) and page_state(address, title)['fullscreen']
+        assert modes(address) == (0, 2) and read_page()['fullscreen']
         wait(lambda: pixel_colors(session, record)[0] > .65, 'Passive fullscreen video disappeared after Stop')
-        frame = page_state(address, title)['time']
-        wait(lambda: page_state(address, title)['time'] > frame+.2, 'Passive fullscreen video stopped playback after input release')
+        frame = read_page()['time']
+        wait(lambda: read_page()['time'] > frame+.2, 'Passive fullscreen video stopped playback after input release')
         time.sleep(2.5)  # Let native video controls fade before measuring motion.
         frames = set()
         for _ in range(9):
@@ -465,7 +475,7 @@ def browser(session, directory, executable, witness, observer, pointer_only=True
         h.eval('assert('+API+'.prepare_reload())')
         try:
             browser_exit_modes(record)
-            wait(lambda: not page_state(address, title)['fullscreen'], 'Reload preparation did not exit DOM video fullscreen')
+            wait(lambda: not read_page()['fullscreen'], 'Reload preparation did not exit DOM video fullscreen')
             assert_source(record, before)
             observer.check();monitor_records(witness)
         finally:
@@ -473,18 +483,18 @@ def browser(session, directory, executable, witness, observer, pointer_only=True
         configure('floatingPreviewUpdate', 'still')
         configure('floatingPreviewUpdate', 'live')
         start(session, record)
-        state = page_state(address, title)
+        state = read_page()
         inset_x = max(0, (before[2][0]-state['width'])/2)
         inset_y = max(0, before[2][1]-state['height'])
         source_point(session, record, inset_x+state['button'][0], inset_y+state['button'][1])
-        wait(lambda: page_state(address, title)['fullscreen'], 'Video could not re-enter fullscreen after cancelled reload preparation')
+        wait(lambda: read_page()['fullscreen'], 'Video could not re-enter fullscreen after cancelled reload preparation')
         wait_fullscreen(record)
         stop()
     command('restore', record['id'], '--to', 'original')
     restored_modes = record['fullscreen'], record['fullscreenClient']
     wait(lambda: h.client(address)['workspace'].get('id') == session.workspace and modes(address) == restored_modes,
          'Browser restoration retained temporary fullscreen')
-    wait(lambda: not page_state(address, title)['fullscreen'], 'Restored browser retained DOM video fullscreen')
+    wait(lambda: not read_page()['fullscreen'], 'Restored browser retained DOM video fullscreen')
     assert h.client(address)['size'] == before[2]
     monitor_records(witness);observer.check()
     # Simulate a video/app ending fullscreen itself after input is released.
@@ -495,36 +505,36 @@ def browser(session, directory, executable, witness, observer, pointer_only=True
     with GeometryProbe(session, record):
         h.dispatch('focus', window='address:'+control)
         start(session, record)
-        state = page_state(address, title)
+        state = read_page()
         inset_x = max(0, (before[2][0]-state['width'])/2)
         inset_y = max(0, before[2][1]-state['height'])
         source_point(session, record, inset_x+state['passive'][0], inset_y+state['passive'][1])
-        wait(lambda: page_state(address, title)['fullscreen'], 'Delayed-exit video did not enter actual fullscreen')
+        wait(lambda: read_page()['fullscreen'], 'Delayed-exit video did not enter actual fullscreen')
         wait_fullscreen(record)
         stop()
-        assert page_state(address, title)['fullscreen'], 'Delayed exit happened before the input helper stopped'
-        wait(lambda: not page_state(address, title)['fullscreen'], 'Passive app-origin fullscreen exit did not finish')
+        assert read_page()['fullscreen'], 'Delayed exit happened before the input helper stopped'
+        wait(lambda: not read_page()['fullscreen'], 'Passive app-origin fullscreen exit did not finish')
         browser_exit_modes(record)
         assert stopped(), 'Passive app fullscreen exit acquired input ownership'
         assert_source(record, before)
         wait(lambda: pixel_colors(session, record)[1] > .05, 'Passive fullscreen exit did not restore the website UI')
-        frame = page_state(address, title)['time']
-        wait(lambda: page_state(address, title)['time'] > frame+.2, 'Passive app-origin fullscreen exit stalled actual video')
+        frame = read_page()['time']
+        wait(lambda: read_page()['time'] > frame+.2, 'Passive app-origin fullscreen exit stalled actual video')
         monitor_records(witness);observer.check()
     command('restore', record['id'], '--to', 'original')
     wait(lambda: h.client(address)['workspace'].get('id') == session.workspace
          and modes(address) == (record['fullscreen'], record['fullscreenClient']),
          'Passive app exit polluted the original fullscreen restoration snapshot')
     assert h.client(address)['size'] == before[2]
-    assert not page_state(address, title)['fullscreen']
+    assert not read_page()['fullscreen']
     monitor_records(witness);observer.check()
     print('PASS '+executable+' app-origin fullscreen exit after Stop preserves passive geometry, video playback and exact original-mode restoration', flush=True)
 
     print('PASS '+executable+' retains '+str(len(frames))+' distinct passive video frames after Stop; reload preparation and restoration clear temporary fullscreen without exposing the stash', flush=True)
-    desktop_browser(session, address, title, control, executable, witness, observer)
+    desktop_browser(session, address, read_page, control, executable, witness, observer)
 
 
-def desktop_browser(session, address, title, control, executable, witness, observer, expected_original=None):
+def desktop_browser(session, address, read_page, control, executable, witness, observer, expected_original=None):
     configure('floatingPreviewFullscreen', 'desktop')
     configure('floatingPreviewKeyboard', 'mouse')
     record = park(session, address)
@@ -535,25 +545,25 @@ def desktop_browser(session, address, title, control, executable, witness, obser
     before = original(record)
     h.dispatch('focus', window='address:'+control)
     start(session, record)
-    state = wait(lambda: (value := page_state(address, title)) and value['width'] == before[2][0]
+    state = wait(lambda: (value := read_page()) and value['width'] == before[2][0]
                  and value['height'] <= before[2][1] and value, 'Desktop preview client viewport did not settle')
     inset_x = max(0, (before[2][0]-state['width'])/2)
     inset_y = max(0, before[2][1]-state['height'])
     clicks = state['clicks']
     source_point(session, record, inset_x+state['ordinary'][0], inset_y+state['ordinary'][1])
-    wait(lambda: page_state(address, title)['clicks'] == clicks+1, 'Desktop fullscreen policy broke ordinary mouse-only input')
+    wait(lambda: read_page()['clicks'] == clicks+1, 'Desktop fullscreen policy broke ordinary mouse-only input')
     time.sleep(.65)
     assert active(record), 'Desktop fullscreen policy promoted an ordinary browser control click'
     assert_source(record, before)
-    state = page_state(address, title)
+    state = read_page()
     source_point(session, record, inset_x+state['button'][0], inset_y+state['button'][1])
     wait(lambda: h.client(address)['workspace'].get('id') == session.workspace and modes(address) == (2, 2),
          'Explicit Desktop fullscreen did not restore the full application normally', timeout=12)
     wait(stopped, 'Desktop fullscreen fallback retained miniature input')
     try:
-        wait(lambda: page_state(address, title)['fullscreen'], 'Desktop fullscreen lost the actual video Fullscreen API state')
+        wait(lambda: read_page()['fullscreen'], 'Desktop fullscreen lost the actual video Fullscreen API state')
     except AssertionError:
-        print('Desktop video fullscreen diagnostics:', page_state(address, title), modes(address),
+        print('Desktop video fullscreen diagnostics:', read_page(), modes(address),
               'saved:', (record['fullscreen'], record['fullscreenClient']), 'native:', interaction(), flush=True)
         raise
     assert not any(value['id'] == record['id'] for value in command('list')['windows'])
