@@ -87,6 +87,18 @@ class LifecycleTests(unittest.TestCase):
         with self.keeper.locked():
             return self.keeper._cleanup_locked()
 
+    def test_zoom_uses_current_owner_and_reports_failure_without_ending_the_guardian(self):
+        self.keeper.start()
+        message = dict(action='zoom', id=self.ident, aspect=1.6, width=320, epoch=7)
+        with patch.object(self.stash, 'preview_aspect', side_effect=RuntimeError('Source changed')) as resize:
+            self.assertEqual(self.keeper.update(message)['state'], 'active')
+            resize.assert_called_once_with(self.ident, 1.6, 'height', source_width=320)
+            self.assertEqual(self.events[-1], dict(state='zoom', owner=self.keeper.owner, epoch=7,
+                                                   result=dict(ok=False, error='Source changed')))
+            self.make_keeper('generation-two').start()
+            self.assertEqual(self.keeper.update(message)['state'], 'superseded')
+            self.assertEqual(resize.call_count, 1)
+
     def test_focus_guard_resyncs_owned_records_and_only_current_removal_releases_it(self):
         synced, cleared = [], []
         self.hypr.sync_focus_guard = lambda records: synced.append(copy.deepcopy(records))

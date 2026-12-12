@@ -100,14 +100,15 @@ ShellRoot {
     }
     function acknowledge() {previewInteractionRequest=null;previewInteractionStopping=false;previewInteractionStatus={state:"ended"}}
     function previewGeometryState(id) {return states[id] || null}
-    function requestPreviewAspect(id,aspect,axis,settle) {
+    function requestPreviewAspect(id,aspect,axis,settle,zoomWidth) {
       if(previewInteractionRequest || previewInteractionStopping) throw new Error("Source resized before native release acknowledgement")
       shapes=shapes.concat([{id:id,aspect:aspect,axis:axis,settle:settle}])
-      var next=Object.assign({},states);next[id]={id:id,epoch:++geometrySerial,requestedAspect:aspect,axis:axis,pending:true,ready:false};states=next;return true
+      var next=Object.assign({},states);next[id]={id:id,epoch:++geometrySerial,requestedAspect:aspect,axis:axis,zoomWidth:zoomWidth,pending:true,ready:false};states=next;return true
     }
     function ready() {
       var next=Object.assign({},states),state=Object.assign({},next.first)
-      state.aspect=state.requestedAspect;state.size=[1000,Math.round(1000/state.aspect)]
+      const width=Math.round(state.zoomWidth || 1000)
+      state.aspect=state.requestedAspect;state.size=[width,Math.round(width/state.aspect)]
       state.ready=true;state.pending=false;state.captureRevision=state.epoch;next.first=state;states=next
     }
   }
@@ -232,6 +233,21 @@ ShellRoot {
         } else if(root.phase===14) {
           check(one().interactionActive && !one().resizeResumePending && fake.begun===8,"Modifier resize did not resume its exact interaction")
           check(!one().canResize && !one().resizeModifierGesture && one().details().resizeRects.every(function(handle) {return !handle.enabled}),"Modifier resizing changed or exposed the handles-off preference")
+          fake.previewInteractiveResizeReady=false
+          root.initialWidth=one().width;root.initialHeight=one().height
+          const bounds=one().globalRectOf(one())
+          for(let step=0;step<3;step++) check(previews.handleZoom(1,bounds.x+100,bounds.y+70),"Zoom lost a wheel step")
+          check(!fake.states.first.zoomWidth && fake.previewInteractionStopping,"Zoom mutated an owned source")
+          fake.acknowledge()
+        } else if(root.phase===15) {
+          check(Math.round(fake.states.first.zoomWidth)===658 && !one().geometryReady,"Zoom did not coalesce all steps")
+          fake.ready()
+        } else if(root.phase===16) {
+          check(!one().geometryReady && !one().interactionActive,"Zoom resumed before a fresh capture")
+          frame()
+        } else if(root.phase===17) {
+          check(one().interactionActive && fake.begun===9,"Zoom failed to resume the same window")
+          check(one().width===root.initialWidth && one().height===root.initialHeight,"Zoom changed the outer frame")
           console.log("PREVIEW_INTERACTIVE_RESIZE_QT_PASS");Qt.quit()
         }
         root.phase++

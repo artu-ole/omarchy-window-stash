@@ -25,6 +25,7 @@ Item {
   property string error:""
   signal gesture(real serial,string phase,real x,real y)
   signal resizeGesture(real serial,string phase,real x,real y)
+  signal zoomGesture(real steps,real x,real y)
 
   readonly property string preparePolicy:JSON.stringify([wanted,resizeWanted])
   onPreparePolicyChanged: {
@@ -53,6 +54,15 @@ Item {
     error=value.state==="unavailable" ? String(value.error || "Super+left click is unavailable") : ""
   }
   function nativeEvent(name,data) {
+    if(name==="window-stash-super-zoom") {
+      if(!wanted || status.state!=="ready") return false
+      const values=String(data || "").split(",")
+      if(values.length!==3 || values.some(value=>!value.trim() || !Number.isFinite(Number(value)) || Math.abs(Number(value))>1000000)) return false
+      const steps=Number(values[0])
+      if(!steps || Math.abs(steps)>8) return false
+      zoomGesture(steps,Number(values[1]),Number(values[2]))
+      return true
+    }
     var resize=name==="window-stash-super-resize"
     if(name!=="window-stash-super-click" && !resize) return false
     var parts=String(data || "").split(",")

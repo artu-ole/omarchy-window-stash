@@ -38,6 +38,7 @@ ShellRoot {
   property int ticks:0
   property var received:[]
   property var resized:[]
+  property var zooms:[]
   QtObject {
     id:fake
     property bool stopping:false
@@ -51,6 +52,7 @@ ShellRoot {
     id:shortcut;stash:fake
     onGesture:function(serial,phase,x,y) {root.received=root.received.concat([{serial:serial,phase:phase,x:x,y:y}])}
     onResizeGesture:function(serial,phase,x,y) {root.resized=root.resized.concat([{serial:serial,phase:phase,x:x,y:y}])}
+    onZoomGesture:function(steps,x,y) {root.zooms=root.zooms.concat([[steps,x,y]])}
   }
   function check(value,message) {if(!value) throw new Error(message)}
   function process() {return shortcut.children.find(function(item) {return item.objectName==="preview-shortcut-prepare"})}
@@ -78,6 +80,11 @@ ShellRoot {
             "1,unknown,1,2","1,press,NaN,2","1,press,1,Infinity","1,press,,2","1,press,1, ","1,press,1000001,2","1,press,1,2,3"]
           invalid.forEach(function(value) {check(!shortcut.nativeEvent("window-stash-super-click",value),"Malformed event accepted: "+value)})
           check(!shortcut.nativeEvent("custom","1,press,1,2"),"Unrelated event accepted")
+          for(const data of ["0,1,2","1,,2","1,NaN,2","-9,1,2","1,2,3,4"]) {
+            check(!shortcut.nativeEvent("window-stash-super-zoom",data),"Invalid zoom accepted")
+          }
+          check(shortcut.nativeEvent("window-stash-super-zoom","-0.5,-1200,12.25")
+            && JSON.stringify(root.zooms)==="[[-0.5,-1200,12.25]]","Zoom lost fractional steps or global position")
           check(!shortcut.nativeEvent("window-stash-super-resize","1,press,1,2") && !root.resized.length,"A click-only/preset policy accepted right resize")
           check(root.received.length===0,"Invalid events reached the cards")
           check(shortcut.nativeEvent("window-stash-super-click","4294967295,press,-1200.5,260.25"),"Valid negative-origin event rejected")

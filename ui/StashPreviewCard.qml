@@ -73,6 +73,7 @@ Item {
   readonly property var sourceGeometryState:displayRecord && typeof stash.previewGeometryState==="function" ? stash.previewGeometryState(displayRecord.id) : null
   readonly property bool sourceGeometryPending:!!sourceGeometryState && (sourceGeometryState.pending
     || (sourceGeometryState.ready && appliedGeometryEpoch!==sourceGeometryState.captureRevision))
+  readonly property bool zoomPending:!!sourceGeometryState && !!sourceGeometryState.zoomWidth && (sourceGeometryPending || awaitingGeometryCapture)
   readonly property bool geometryReady:!resizing && ((!sourceGeometryState && !(displayRecord && displayRecord.previewResized) && customFrameMatches()) || (sourceGeometryState && sourceGeometryState.ready && appliedGeometryEpoch===sourceGeometryState.captureRevision
     && !awaitingGeometryCapture && frameMatchesGeometry()))
   readonly property string geometryReason:resizing ? "Finish resizing to interact" : !geometryReady
@@ -94,7 +95,7 @@ Item {
     && config.floatingPreviewKeyboard==="click" && stash.alwaysPreviewKeyboardMonitor===screenName
   readonly property bool nativeHovered:alwaysHovered || (interactionRequested && stash.pointerKnown && Geometry.contains(nativeImageRect(),stash.pointerPosition.x,stash.pointerPosition.y))
   readonly property bool hovered:hover.hovered || pointer.containsMouse || nativeHovered
-  readonly property bool live:alwaysHovered || alwaysFocused || interactionBusy || resizeResumePending || (sourceResizeActive && config.floatingPreviewResizeRate!=="release")
+  readonly property bool live:alwaysHovered || alwaysFocused || interactionBusy || resizeResumePending || zoomPending || (sourceResizeActive && config.floatingPreviewResizeRate!=="release")
     || (displayRecord && Array.isArray(stash.previewDropFeedbackIds) && stash.previewDropFeedbackIds.indexOf(displayRecord.id)>=0)
     || (config.floatingPreviewUpdate || "hover")==="live" || ((config.floatingPreviewUpdate || "hover")==="hover" && hovered)
   readonly property bool canMove:interactive && movable && config.floatingPreviewLock!=="locked" && !retiring && !interactionBusy && !resizeResumePending
@@ -191,10 +192,11 @@ Item {
   function interactionIntentEpoch() {return Number(stash.previewInteractionIntentEpoch) || 0}
   function resizeResumeValid() {
     if(!resizeResume || !interactionEnabled || !lifecycleAvailable || !visible || !captureAllowed || !interactive || retiring
-        || !resizeAvailable || (!resizeDuringInteraction && !resizeResume.shortcut) || !record || record.previewFolded===true || group.windows.length!==1
+        || (!resizeResume.zoom && (!resizeAvailable || stash.previewInteractiveResizeReady!==true || (!resizeDuringInteraction && !resizeResume.shortcut)))
+        || !record || record.previewFolded===true || group.windows.length!==1
         || record.id!==resizeResume.id || shortcutIdentity()!==resizeResume.identity || key!==resizeResume.key
         || resizePolicy!==resizeResume.policy || interactionIntentEpoch()!==resizeResume.epoch
-        || stash.previewInteractionError || stash.bridgeReloadBusy || stash.stopping || stash.previewInteractiveResizeReady!==true
+        || stash.previewInteractionError || stash.bridgeReloadBusy || stash.stopping
         || (resizeResume.shortcut && stash.previewRightResizeReady!==true)
         || stash.previewInteractionPendingRequest) return false
     var request=stash.previewInteractionRequest
@@ -215,6 +217,10 @@ Item {
     if(!resizeResumeValid() || (sourceGeometryState && !sourceGeometryState.ready
         && sourceGeometryState.pending===false)) {cancelResizeResume();return}
     if(interactionBusy || stash.previewInteractionStopping) return
+    if(resizeResume.zoom && resizeBufferedDelta) {
+      var zoom=resizeBufferedDelta;resizeBufferedDelta=null
+      stash.requestPreviewAspect(record.id,dimensions.aspect,"height",true,zoom.width)
+    }
     if(resizing && resizeBufferedDelta) {
       var delta=resizeBufferedDelta;resizeBufferedDelta=null
       resizeRequested(delta.dx,delta.dy,resizeGestureCorner)
@@ -225,6 +231,35 @@ Item {
     // invalidating its own completed transaction.
     resizeResume=null;resizeResumeDeadline.stop();resizePhysicalReleased=false
     beginNativeInteraction()
+  }
+  function zoomContent(steps,x,y) {
+    if(!record || !visible || !captureAllowed || !interactive || retiring || !lifecycleAvailable || held || moving || resizing
+        || !Geometry.contains(globalRectOf(thumbnail),x,y)
+        || record.previewFolded===true || (resizeResumePending && !resizeResume.zoom)
+        || (interactionBusy && !interactionActive && !resizeResumePending)
+        || (!zoomPending && (!thumbnail.hasContent || !thumbnail.eligible || sourceGeometryPending))) return false
+    // Work in logical client pixels. Accumulate from the pending target so
+    // fast wheel events aren't lost while the previous configure is in flight.
+    var state=sourceGeometryState
+    var sourceWidth=resizeBufferedDelta ? resizeBufferedDelta.width : zoomPending ? state.zoomWidth
+      : state && state.size ? state.size[0] : record.size && record.size[0]
+    if(!Number.isFinite(sourceWidth) || sourceWidth<=0) return false
+    var ratio=dimensions.aspect
+    var maximum=Math.min(8192,8192*ratio,Math.sqrt(16777216*ratio))
+    var minimum=Math.min(maximum,Math.max(160,90*ratio))
+    var target=Geometry.clamp(sourceWidth*Math.pow(1.15,-steps),minimum,maximum)
+    if(target===sourceWidth) return true
+    if(interactionActive && !resizeResumePending) {
+      resizeResume={id:record.id,identity:shortcutIdentity(),key:key,policy:resizePolicy,epoch:stash.beginPreviewResize(),zoom:true}
+      resizePhysicalReleased=true;resizeResumeDeadline.restart()
+      endNativeInteraction("preview-resize")
+    }
+    if(resizeResumePending) {
+      resizeBufferedDelta={width:target}
+      flushResizeTransaction()
+      return true
+    }
+    return stash.requestPreviewAspect(record.id,ratio,"height",true,target)
   }
   function beginResizeGesture(corner,freeAspect,modifierGesture) {
     if(!(modifierGesture ? canShortcutResize : canResize) || resizing || resizeResumePending || held || moving || !visible || !captureAllowed
@@ -418,6 +453,7 @@ Item {
   }
   function observeSourceAspect() {
     if(!displayRecord || !thumbnail.active || !thumbnail.hasContent || !thumbnail.eligible) return
+    if(sourceGeometryState && sourceGeometryState.zoomWidth) return
     var size=thumbnail.sourceSize
     if(Geometry.validSourceSize([size.width,size.height])) sourceAspectObserved(displayRecord.id,size.width,size.height)
   }

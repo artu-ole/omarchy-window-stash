@@ -98,6 +98,7 @@ Item {
   property int previewGeometrySerial:0
   property int runningGeometryEpoch:0
   property bool runningGeometryReplied:false
+  property bool zoomInFlight:false
   readonly property string previewInteractionStamp:JSON.stringify(PreviewInteraction.wire(previewInteractionRequest))
   readonly property InteractionHost previewInteractionWorker:interactionKeeper.item as InteractionHost
   onPreviewInteractionStampChanged:if(previewInteractionWorker) previewInteractionWorker.send()
@@ -141,6 +142,10 @@ Item {
   }
   function lifecycleStatus(value) {
     if (value.owner && value.owner!==lifecycleOwner) return
+    if (value.state==="zoom") {
+      if(zoomInFlight && value.epoch===runningGeometryEpoch) finishZoom(value.result)
+      return
+    }
     if (value.state==="error") {
       lifecycleError=value.error || "Window Stash lifecycle support is unavailable"
       lifecycleFailureDetail=String(lifecycleError).slice(-1600)
@@ -172,6 +177,7 @@ Item {
     stderr:StdioCollector {id:lifecycleStderr}
     onExited:function(code) {
       root.lifecycleReady=false
+      if(root.zoomInFlight) root.finishZoom(null)
       if (code!==0) {
         root.lifecycleFailureDetail=String(lifecycleStderr.text || root.lifecycleError || "").slice(-1600)
         if(!root.lifecycleError) root.lifecycleError="Window Stash lifecycle support stopped unexpectedly"
@@ -230,6 +236,9 @@ Item {
     }
     onResizeGesture:function(serial,phase,x,y) {
       root.surfaces.forEach(function(surface) {surface.handlePreviewResizeShortcut(serial,phase,x,y)})
+    }
+    onZoomGesture:function(steps,x,y) {
+      root.surfaces.some(function(surface) {return surface.handlePreviewZoom(steps,x,y)})
     }
   }
 
@@ -365,7 +374,7 @@ Item {
     queue = next
     pump()
   }
-  function previewGeometryCommand(args) {return args && ["preview-aspect","preview-geometry"].indexOf(args[0])>=0}
+  function previewGeometryCommand(args) {return args && ["preview-aspect","preview-geometry","preview-zoom"].indexOf(args[0])>=0}
   function previewGeometryState(id) {return previewGeometryStates[id] || null}
   function previewResizeCadence() {
     var rate=snapshot.settings ? snapshot.settings.floatingPreviewResizeRate : "realtime"
@@ -389,7 +398,7 @@ Item {
     Object.keys(previewGeometryStates).forEach(function(id) {
       var state=root.previewGeometryStates[id]
       if(!state.nativeRequired || !root.previewGeometryVisible(id)) return
-      if(Number.isFinite(state.requestedAspect)) root.requestPreviewAspect(id,state.requestedAspect,state.axis || "width",true)
+      if(Number.isFinite(state.requestedAspect)) root.requestPreviewAspect(id,state.requestedAspect,state.axis || "width",true,state.zoomWidth)
       else {
         var next=Object.assign({},root.previewGeometryStates);delete next[id];root.previewGeometryStates=next
         root.verifyPreviewGeometry(id)
@@ -405,14 +414,15 @@ Item {
     })
     if(changed) {previewGeometryStates=states;previewGeometryDrafts=drafts}
   }
-  function requestPreviewAspect(id,aspect,axis,settle) {
+  function requestPreviewAspect(id,aspect,axis,settle,zoomWidth) {
     aspect=Number(aspect)
     if(typeof id!=="string" || !Number.isFinite(aspect) || aspect<.02 || aspect>50 || ["width","height"].indexOf(axis)<0
         || !snapshot.windows.some(function(record) {return record.id===id && record.phase==="stashed" && record.previewFolded!==true}) || pendingCloseIds[id] || pendingPreviewFoldIds[id]) return false
     if(previewInteractionRequest) endPreviewInteraction("preview-resize")
     var epoch=++previewGeometrySerial,states=Object.assign({},previewGeometryStates),drafts=Object.assign({},previewGeometryDrafts)
     states[id]={epoch:epoch,requestedAspect:aspect,axis:axis,ready:false,pending:true,nativeRequired:false,reason:"Updating preview proportions…",captureRevision:0}
-    var args=["preview-aspect",id,String(aspect),"--axis",axis]
+    if(zoomWidth) states[id].zoomWidth=zoomWidth
+    var args=zoomWidth ? ["preview-zoom",id,aspect,Math.round(zoomWidth)] : ["preview-aspect",id,String(aspect),"--axis",axis]
     drafts[id]=args
     queue=queue.filter(function(args) {return !root.previewGeometryCommand(args) || args[1]!==id})
     previewGeometryStates=states;previewGeometryDrafts=drafts
@@ -439,7 +449,7 @@ Item {
     Object.keys(previewGeometryStates).forEach(function(id) {
       var state=root.previewGeometryStates[id]
       if(!state.pending || state.nativeRequired || !root.previewGeometryVisible(id) || root.previewGeometryDrafts[id]
-          || (worker.running && root.previewGeometryCommand(root.runningArgs) && root.runningArgs[1]===id)
+          || ((worker.running || root.zoomInFlight) && root.previewGeometryCommand(root.runningArgs) && root.runningArgs[1]===id)
           || root.queue.some(function(args) {return root.previewGeometryCommand(args) && args[1]===id})) return
       root.enqueue(["preview-geometry",id])
     })
@@ -461,7 +471,9 @@ Item {
   }
   Timer {id:previewGeometryFlush;interval:Math.max(1,root.previewResizeCadence())
     onTriggered:if(root.previewResizeCadence()>0) root.flushPreviewGeometry()}
-  Timer {interval:150;repeat:true;running:Object.keys(root.previewGeometryStates).some(function(id) {return root.previewGeometryStates[id].pending && root.previewGeometryVisible(id)})
+  Timer {
+    interval:Object.values(root.previewGeometryStates).some(state=>state.pending && state.zoomWidth) ? 60 : 150
+    repeat:true;running:Object.keys(root.previewGeometryStates).some(function(id) {return root.previewGeometryStates[id].pending && root.previewGeometryVisible(id)})
     onTriggered:root.pollPreviewGeometry()}
   function previewInteractionMatches(id,monitor,key) {return PreviewInteraction.matches(previewInteractionRequest,id,monitor,key)}
   function previewInteractionPendingMatches(id,monitor,key) {return PreviewInteraction.matches(previewInteractionPendingRequest,id,monitor,key)}
@@ -633,8 +645,15 @@ Item {
       }
     }
   }
+  function finishZoom(result) {
+    zoomDeadline.stop()
+    zoomInFlight=false
+    previewGeometryResult(result,runningArgs,runningGeometryEpoch)
+    Qt.callLater(pump)
+  }
+  Timer {id:zoomDeadline;interval:3000;onTriggered:root.finishZoom(null)}
   function pump() {
-    if (worker.running || !lifecycleReady || previewInteractionStopping || bridgeReloadBusy) return
+    if (worker.running || zoomInFlight || !lifecycleReady || previewInteractionStopping || bridgeReloadBusy) return
     if (queue.length === 0) {
       if (pendingRefresh) { pendingRefresh = false; enqueue(["list"]) }
       return
@@ -646,6 +665,12 @@ Item {
     runningArgs=args; closeNotified=false
     runningGeometryEpoch=previewGeometryCommand(args) && previewGeometryStates[args[1]] ? previewGeometryStates[args[1]].epoch : 0
     runningGeometryReplied=false
+    if(args[0]==="preview-zoom" || (args[0]==="preview-geometry" && previewGeometryStates[args[1]]?.zoomWidth)) {
+      zoomInFlight=true
+      zoomDeadline.restart()
+      lifecycle.write(JSON.stringify({action:"zoom",epoch:runningGeometryEpoch,id:args[1],aspect:args[2],width:args[3]})+"\n")
+      return
+    }
     worker.command = controllerCommand.concat(args)
     worker.running = true
   }
@@ -703,7 +728,7 @@ Item {
     return true
   }
   function beginBridgeReload() {
-    if(!bridgeReloadBusy || bridgeReload.running || previewInteractionRequest || previewInteractionStopping || worker.running) return
+    if(!bridgeReloadBusy || bridgeReload.running || previewInteractionRequest || previewInteractionStopping || worker.running || zoomInFlight) return
     bridgeReloadWait.stop();bridgeReloadWaitDeadline.stop()
     bridgeReloadStage="building"
     bridgeReload.running=true
@@ -1257,7 +1282,7 @@ Item {
         clickObserverActive:clickObserver.ready,clickObserverCount:clickObserver.clicks,pressedPointerButtons:Object.keys(root.pressedPointerButtons),
         pointer:{known:root.pointerKnown,tracking:root.pointerTracking,x:root.pointerPosition.x,y:root.pointerPosition.y},
         screens: root.snapshot.monitors.map(function(m) { return m.name }), dialog: root.contextOpen ? "menu" : root.dialogKind, context:{open:root.contextOpen,screen:root.contextScreen,workspace:root.contextWorkspace,ids:root.contextIds}, pendingCloseIds:Object.keys(root.pendingCloseIds), error: root.lastError,
-        queueLength: root.queue.length, controllerBusy: worker.running,
+        queueLength: root.queue.length, controllerBusy: worker.running || root.zoomInFlight,
         surfaces: root.surfaces.map(function(s) { return s.details() })})
     }
     function settings(): void { root.openDialog("settings", root.focusedScreen(), [], null) }

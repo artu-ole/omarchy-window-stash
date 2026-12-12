@@ -146,6 +146,9 @@ PanelWindow {
     }
     return floatingPreviews.handleResizeShortcut(serial,phase,globalX,globalY)
   }
+  function handlePreviewZoom(steps,x,y) {
+    return previewMode && !dialogOpen && !contextMenuOpen && floatingPreviews.handleZoom(steps,x,y)
+  }
   function canResetPreviewProportions(group) {
     if(config.presentation!=="previews" || config.floatingPreviewSizing==="preset" || config.floatingPreviewLock==="locked"
         || !group || !group.windows || !group.windows.length) return false

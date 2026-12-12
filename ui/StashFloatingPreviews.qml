@@ -202,6 +202,10 @@ Item {
     var card=shortcutFrontAt(x,y)
     return card && card.shortcutHit(x,y) ? card : null
   }
+  function handleZoom(steps,x,y) {
+    var card=shortcutFrontAt(x,y)
+    return !!card && !card.shortcutControlHit(x,y) && card.zoomContent(steps,x,y)
+  }
   function finishResizeShortcut() {
     var pending=resizeShortcut;resizeShortcut=null
     if(!pending) return false
@@ -427,6 +431,7 @@ Item {
     if(!card || !card.visible || card.retiring || card.resizing || card.interactionBusy || card.resizeResumePending || card.expandedTile
         || !card.record) return
     var state=card.sourceGeometryState
+    if(state && state.zoomWidth) return
     if(card.deferCapture && !state) {
       requestShape(card,card.openingAspect,"width",true)
       return
@@ -441,7 +446,7 @@ Item {
     if(card.record.previewResized && !state && typeof stash.verifyPreviewGeometry==="function") stash.verifyPreviewGeometry(card.record.id)
   }
   function acceptShape(card,state) {
-    if(!card || !card.record || !state || state.id && state.id!==card.record.id || !Geometry.customAspect(state.aspect)) return
+    if(!card || !card.record || !state || state.zoomWidth || state.id && state.id!==card.record.id || !Geometry.customAspect(state.aspect)) return
     if(card.resizing) return
     var anchor=card.shapeAnchor,ratio=Number(state.aspect),natural=Geometry.aspect(card.record)
     var verifying=!Number.isFinite(state.requestedAspect) && !anchor

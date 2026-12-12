@@ -383,7 +383,7 @@ elseif type(info)=="table" and type(info.capabilities)=="table" and info.capabil
 end
 local width,height=w.size.x,w.size.y
 local fields={}
-for _,key in ipairs({"width","height","configuredWidth","configuredHeight","surfaceWidth","surfaceHeight"}) do
+for _,key in ipairs({"width","height","configuredWidth","configuredHeight","surfaceWidth","surfaceHeight","minWidth","minHeight"}) do
  local value=geometry and geometry[key] or 0
  assert(type(value)=="number" and value==value and value>=0 and value<=1000000,"Invalid native source geometry")
  fields[#fields+1]=quote(key)..":"..tostring(value)
@@ -634,10 +634,12 @@ class Stash:
             except (OSError, RuntimeError, subprocess.SubprocessError):
                 pass  # The native 2.5-second lease still bounds cancellation.
 
-    def preview_aspect(self, ident, aspect, axis, settle=False):
+    def preview_aspect(self, ident, aspect, axis, settle=False, source_width=None):
         aspect = preview_aspect(aspect)
         if axis not in ('width', 'height'):
             raise ValueError('Preview resize axis must be width or height')
+        if source_width is not None and (axis != 'height' or type(source_width) is not int or not 1 <= source_width <= PREVIEW_MAX_DIMENSION):
+            raise ValueError('Invalid preview zoom width')
         with bridge_gate() if isinstance(self.hypr, Hyprland) else contextlib.nullcontext():
             try:
                 with self.locked():
@@ -646,7 +648,7 @@ class Stash:
                     before = self.hypr.preview_geometry(identity, resizing=True)
                     needs_support = isinstance(self.hypr, Hyprland) and before.get('nativeAvailable') is False
                     if not needs_support:
-                        return self._resize_preview_locked(record, identity, before, aspect, axis, settle)
+                        return self._resize_preview_locked(record, identity, before, aspect, axis, settle, source_width)
                 # First use can build native support. Do not hold the ledger
                 # during compilation; revalidate the exact source afterwards.
                 native_error = ''
@@ -659,7 +661,7 @@ class Stash:
                     record, identity = self._preview_record(ident)
                     self.hypr.wait_preview_fullscreen(identity)
                     before = self.hypr.preview_geometry(identity, resizing=True)
-                    result = self._resize_preview_locked(record, identity, before, aspect, axis, settle)
+                    result = self._resize_preview_locked(record, identity, before, aspect, axis, settle, source_width)
                     if native_error and result['nativeRequired']:
                         result['nativeError'] = native_error
                     return result
@@ -667,9 +669,15 @@ class Stash:
                 self._release_preview_geometry(ident)
                 raise
 
-    def _resize_preview_locked(self, record, identity, before, aspect, axis, settle):
+    def _resize_preview_locked(self, record, identity, before, aspect, axis, settle, source_width):
         # The mutation repeats every preflight guard atomically.
-        requested = preview_source_size(before['size'], aspect, axis)
+        size = before['size']
+        if source_width:
+            # Respect both client minima together, preserving the card's ratio.
+            limits = before['nativeGeometry']
+            width = max(source_width, limits.get('minWidth', 0), limits.get('minHeight', 0) * aspect)
+            size = [width, size[1]]
+        requested = preview_source_size(size, aspect, axis)
         changed = requested != before['size']
         if changed:
             # Persist the safety marker before the first source mutation. The

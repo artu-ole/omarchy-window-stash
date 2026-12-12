@@ -22,7 +22,7 @@ function fixture() {
     previewInteractionRequest:null, previewInteractionStopping:false,
     pendingCloseIds:{}, pendingPreviewFoldIds:{}, previewGeometryStates:{}, previewGeometryDrafts:{},
     snapshot:{settings:{presentation:'previews'}, windows:plain([first,second]), positions:{screen:{'preview:window:first':[120,180,360,1.8]}}},
-    queue:[], runningArgs:[], worker:{running:false}, controllerCommand:['python3','stash.py'],
+    queue:[], runningArgs:[], worker:{running:false}, zoomInFlight:false, controllerCommand:['python3','stash.py'],
     pendingRefresh:false, runningGeometryReplied:false, closeNotified:false, resetting:false,
     previewGeometryResult(){throw new Error('Unexpected geometry result')},
     screenMonitor(name){return name==='screen' ? {name} : null},

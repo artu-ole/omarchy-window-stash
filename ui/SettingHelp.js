@@ -42,7 +42,7 @@ var descriptions = {
   floatingPreviewTitles: "Shown adds a title strip with the window name and a close button. Hidden leaves more space for the app.",
   floatingPreviewFrame: "Shown draws a background and border around the miniature. Hidden shows the app content edge to edge.",
 
-  floatingPreviewInteraction: "Off keeps the preview passive. Manual lets you enter it with Interact or Super+left click. Always sends clicks, scrolling and drags straight to the app.",
+  floatingPreviewInteraction: "Off keeps the preview passive. Manual lets you enter it with Interact or Super+left click. Always sends clicks, scrolling and drags straight to the app. Super+scroll zooms the content inside the frame.",
   floatingPreviewActivation: "Restore window brings it back to full size. Do nothing leaves it stashed when you click.",
   floatingPreviewKeyboard: "Mouse only sends clicks, scrolling and drags to the preview. Mouse and keyboard also lets the app receive typing and keyboard shortcuts.",
   floatingPreviewKeyboardFocus: "On click sends keys to the last preview you clicked, even while you scroll another. Follow pointer sends keys to the preview you hover and releases focus when you leave. An accent border marks the keyboard target.",

@@ -19,7 +19,7 @@ from desktop_test import desktop_test
 from floating_preview_aspect import allocation, pause_captures, shaped, spawn
 from floating_preview_layouts import ledger
 from floating_previews import card, drain, park, seed
-from interactive_bridge import events, native_status
+from interactive_bridge import events, native_status, scroll
 from interactive_previews import active, source_click, start, stopped
 from interactive_super_click import super_gesture
 from native_session import NativeSession
@@ -87,6 +87,28 @@ def modifier():
     return subprocess.Popen(['wtype', '-s', '100', '-P', 'Super_L', '-M', 'logo',
                              '-s', '2200', '-m', 'logo', '-p', 'Super_L', '-s', '100'],
                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
+def zoom(session, record, steps):
+    before = shaped(session, record)
+    original = h.client(record['address'])['size']
+    request = active(record)
+    session.move(*point(before, 'bottom-right'))
+    held = modifier()
+    try:
+        time.sleep(.3)
+        for _ in range(abs(steps)):
+            scroll(session.pointer, -15 if steps > 0 else 15)
+            time.sleep(.025)
+    finally:
+        held.wait(timeout=4)
+    after = shaped(session, record)
+    size = h.client(record['address'])['size']
+    assert before['rect'] == after['rect'], 'Super+scroll changed the outer frame'
+    assert abs(size[0] - original[0]/1.15**steps) <= 2, ('Zoom lost wheel steps', original, size)
+    if request:
+        wait(lambda: (current := active(record)) and current['request']['serial'] > request['request']['serial'],
+             'Zoom did not resume the interactive preview')
 
 
 def resize(session, record, log, corner, dx, dy, *, expected=True,
@@ -199,6 +221,7 @@ def main():
     assert manager.native()['fingerprint'] == manager.build(manager.commit())['fingerprint'], \
         'Super+right proof requires the current native build'
     h.eval('assert('+API+'.status().capabilities.superRightResize==true)')
+    h.eval('assert('+API+'.status().capabilities.superScrollZoom==true)')
     h.eval('assert('+API+'.status().capabilities.resizeCursor==true)')
     h.dispatch('focus', monitor='HEADLESS-1')
     with tempfile.TemporaryDirectory(prefix='stash-super-right-') as temporary, NativeSession() as session, stock_resize_binding():
@@ -274,6 +297,7 @@ def main():
             wait(lambda: shell('status')['previewDrops']['status'].get('sceneOwner'),
                  'Always-input scene was not ready for the first resize')
             assert_handles(session, shaped(session, record), enabled=False)
+            zoom(session, record, -3)
             resize(session, record, log, 'top-right', 40, -35)
             assert_handles(session, shaped(session, record), enabled=False)
             mapped_click(session, record, log, always=True)
@@ -283,6 +307,7 @@ def main():
 
             configure('floatingPreviewInteraction', 'on')
             start(session, record)
+            zoom(session, record, 2)
             assert_handles(session, shaped(session, record), enabled=False)
             mapped_click(session, record, log)
             wait(lambda: active(record)['status'].get('status', {}).get('keyboardFocused'),

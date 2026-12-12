@@ -281,6 +281,18 @@ class LifecycleKeeper:
                 return {"state": "waiting"}
             if not self.initialized:
                 return self._activate_locked()
+            # The live shell coalesces wheel input to one pending target. Use
+            # the already running controller to avoid Python startup per tick.
+            if message and message.get("action") == "zoom":
+                try:
+                    if "width" in message:
+                        result = self.stash.preview_aspect(message["id"], message["aspect"], "height", source_width=message["width"])
+                    else:
+                        result = self.stash.preview_geometry(message["id"])
+                except (KeyError, OSError, RuntimeError, TypeError, ValueError, subprocess.SubprocessError) as error:
+                    result = dict(ok=False, error=str(error))
+                self.emit(dict(state="zoom", owner=self.owner, epoch=message.get("epoch"), result=result))
+                return {"state": "active"}
             self.checkpoint()
             force = isinstance(message, dict) and message.get("action") == "sync"
             desired = shortcuts.settings(self.configuration()[1])

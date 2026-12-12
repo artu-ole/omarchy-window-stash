@@ -2621,9 +2621,20 @@ void mouseButton(const IPointer::SButtonEvent& event, Event::SCallbackInfo& info
 }
 
 void mouseAxis(const IPointer::SAxisEvent& event, Event::SCallbackInfo& info) {
-    if (!managementButtons.empty() || superClickGesture || protocolDragActive())
+    if (info.cancelled || !managementButtons.empty() || superClickGesture || protocolDragActive())
         return;
     const auto position = g_pInputManager->getMouseCoordsInternal();
+    if (event.axis == WL_POINTER_AXIS_VERTICAL_SCROLL
+        && (static_cast<uint32_t>(g_pInputManager->getModsFromAllKBs()) & 77U) == 64U && superClickSurface()) {
+        // Consume the gesture before either the application or a desktop
+        // workspace binding sees it. Keep fractional high-resolution steps.
+        info.cancelled = true;
+        const double steps = event.deltaDiscrete ? -double(event.deltaDiscrete) / 120.0 : -event.delta / 15.0;
+        if (std::isfinite(steps) && steps != 0)
+            postPreviewEvent("window-stash-super-zoom", std::to_string(std::clamp(steps, -8.0, 8.0))
+                + "," + std::to_string(position.x) + "," + std::to_string(position.y));
+        return;
+    }
     std::string scene;
     const auto target = interaction && !interaction->buttons.empty() ? nullptr : alwaysTarget(position, scene);
     if (target)
@@ -3070,8 +3081,16 @@ SourceGeometry sourceGeometryDetails(const Identity& identity) {
 
 int sourceGeometry(lua_State* state) {
     try {
-        const auto geometry = sourceGeometryDetails(readIdentity(state, 1));
+        const auto identity = readIdentity(state, 1);
+        const auto geometry = sourceGeometryDetails(identity);
         lua_newtable(state);
+        if (const auto window = identity.window.lock(); window && !geometry.xwayland) {
+            if (const auto xdg = BridgeView::xdgSurface(window); xdg && xdg->m_toplevel) {
+                const auto minimum = xdg->m_toplevel->m_current.minSize;
+                numberField(state, "minWidth", std::clamp(minimum.x, 0.0, 8192.0));
+                numberField(state, "minHeight", std::clamp(minimum.y, 0.0, 8192.0));
+            }
+        }
         booleanField(state, "ready", geometry.ready);
         booleanField(state, "xwayland", geometry.xwayland);
         numberField(state, "width", geometry.size.x);
@@ -3737,6 +3756,7 @@ int status(lua_State* state) {
     booleanField(state, "superClickActivation", true);
     booleanField(state, "superCornerResize", true);
     booleanField(state, "superRightResize", true);
+    booleanField(state, "superScrollZoom", true);
     booleanField(state, "resizeCursor", true);
     booleanField(state, "interactiveResize", true);
     booleanField(state, "dragDrop", dragDropSupported);

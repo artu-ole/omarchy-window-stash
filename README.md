@@ -69,6 +69,7 @@ migrate automatically, preserving customized files and backing up legacy integra
 | Drag | Move floating items or an unlocked static dock. Preview sides change proportions; corners scale proportionally; Super+corners reshape freely. |
 | Super+left drag preview | Move an unlocked preview in Manual or Always mode. A stationary Super+left click activates a Manual preview. |
 | Super+right drag preview | Resize freely from anywhere on the preview, using the starting quadrant as the dragged corner. |
+| Super+scroll over preview | Scroll up to enlarge the app content or down to fit more inside the same frame. |
 | Scroll / arrows / Enter | Scroll overflowing collections; navigate and select in choosers, unfolded docks and preview groups. |
 | Escape / outside click | Dismiss menus and expanded views. During interaction, plain Escape reaches the app. |
 
@@ -159,6 +160,11 @@ corner fixed. It works during interaction even with resize handles hidden.
 Original restoration geometry stays intact. Position, size and proportions persist
 per monitor, separately from icon positions. Right-click **Reset preview proportions**
 to restore the original ratio. Locked placement or preset sizing disables resizing.
+
+**Super+scroll** changes the hidden app's working size while keeping the preview
+in place. Each wheel step changes the scale by a factor of 1.15, subject to the
+app's minimum size. Restoring the window returns it to its original desktop size.
+Zoom is available in Manual and Always, and on free, unlocked view-only previews.
 
 | Key | Default | Options / meaning |
 |---|---|---|

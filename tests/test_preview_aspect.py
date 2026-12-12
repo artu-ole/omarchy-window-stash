@@ -97,6 +97,18 @@ class PreviewAspectTests(unittest.TestCase):
         self.assertEqual(self.hypr.clients[0]['at'], [100, 150])
         self.assert_original_saved()
 
+    def test_zoom_reflows_both_axes_without_changing_restoration_geometry(self):
+        for width, expected in ((320, [320, 200]), (1280, [1280, 800])):
+            result = self.stash.preview_aspect(self.ident, 1.6, 'height', source_width=width)
+            self.assertEqual(result['size'], expected)
+            self.assert_original_saved()
+        for width in (0, -1, True, 12.5, PREVIEW_MAX_DIMENSION+1):
+            with self.assertRaises(ValueError):
+                self.stash.preview_aspect(self.ident, 1.6, 'height', source_width=width)
+        with self.stash.locked():
+            self.stash.restore(self.ident, 'original')
+        self.assertEqual(self.hypr.clients[0]['size'], [640, 400])
+
     def test_resize_marker_is_committed_before_source_mutation_and_restore_uses_original_geometry(self):
         def check_marker(_record, size):
             if size is not None:
