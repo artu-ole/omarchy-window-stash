@@ -1043,7 +1043,7 @@ Item {
     options.floatingPreviewUpdate=["still","hover","live"]; options.floatingPreviewTitles=["shown","hidden"]
     options.floatingPreviewResizeRate=["realtime","balanced","release"]
     options.floatingPreviewFrame=["shown","hidden"]; options.floatingPreviewLock=["locked","unlocked"]
-    options.floatingPreviewInteractionResize=["off","on"]; options.floatingPreviewInteraction=["off","on"]; options.floatingPreviewActivation=["explicit","click"]
+    options.floatingPreviewInteractionResize=["off","on"]; options.floatingPreviewInteraction=["off","on"]; options.floatingPreviewActivation=["explicit","ignore","click"]
     options.floatingPreviewKeyboard=["mouse","click"]; options.floatingPreviewInteractionFps=["30","60"]
     options.floatingPreviewControls=["hover","always"]; options.floatingPreviewFullscreen=["preview","desktop"]
     var numericLimits={dockCornerRadius:64,dockOpacity:100,iconOpacity:100,previewDelay:1500,previewHideDelay:1000}

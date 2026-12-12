@@ -1182,6 +1182,7 @@ assert(neighbor.size.x==1256 and neighbor.size.y==750)
                        floatingPreviewScale=("50", "75", "100", "125", "150", "175", "200", "250", "300"),
                        floatingPreviewUpdate=("still", "hover", "live"), floatingPreviewTitles=("shown", "hidden"),
                        floatingPreviewFrame=("shown", "hidden"), floatingPreviewLock=("locked", "unlocked"),
+                       floatingPreviewActivation=("explicit", "click", "ignore"),
                        floatingPreviewInteractionResize=("off", "on"))
         for key, values in choices.items():
             for value in values:

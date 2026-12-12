@@ -473,7 +473,7 @@ PanelWindow {
       && (modelData.key.indexOf("floatingPreview")!==0 || surface.previewMode)
       && (modelData.key!=="floatingPreviewScale" || surface.config.floatingPreviewSizing==="preset")
       && (modelData.key!=="floatingPreviewResizeRate" || surface.config.floatingPreviewSizing!=="preset")
-      && (["floatingPreviewActivation","floatingPreviewKeyboard","floatingPreviewInteractionFps","floatingPreviewControls","floatingPreviewFullscreen","floatingPreviewInteractionResize"].indexOf(modelData.key)<0 || surface.config.floatingPreviewInteraction==="on")
+      && (["floatingPreviewKeyboard","floatingPreviewInteractionFps","floatingPreviewControls","floatingPreviewFullscreen","floatingPreviewInteractionResize"].indexOf(modelData.key)<0 || surface.config.floatingPreviewInteraction==="on")
     Layout.fillWidth:true; Layout.minimumWidth:0
     columns:width<Style.space(400) ? 1 : 2
     columnSpacing:surface.metrics.sm; rowSpacing:surface.metrics.xxs
@@ -488,11 +488,16 @@ PanelWindow {
       Layout.minimumWidth:0; Layout.maximumWidth:Math.max(0,settingRow.width); Layout.fillWidth:settingRow.columns===1
       Layout.preferredWidth:settingRow.columns===1 ? settingRow.width : Math.min(surface.metrics.dropdownWidth,settingRow.width*.55)
       showLabel:false
-      options:settingRow.modelData.values.map(function(value,i) { return {value:value,label:settingRow.modelData.labels[i]} })
-      Component.onCompleted:value=surface.config[settingRow.modelData.key]
+      readonly property bool passiveClickWithoutInput:settingRow.modelData.key==="floatingPreviewActivation" && surface.config.floatingPreviewInteraction==="off"
+      function selectedValue() {
+        var current=surface.config[settingRow.modelData.key]
+        return passiveClickWithoutInput && current==="click" ? "explicit" : current
+      }
+      options:settingRow.modelData.values.map(function(value,i) { return {value:value,label:settingRow.modelData.labels[i]} }).filter(function(option) {return !passiveClickWithoutInput || option.value!=="click"})
+      Component.onCompleted:value=selectedValue()
       Connections {
         target:surface
-        function onConfigChanged() { settingDropdown.value=surface.config[settingRow.modelData.key] }
+        function onConfigChanged() { settingDropdown.value=settingDropdown.selectedValue() }
       }
       onChanged:function(value) { surface.stash.setting(settingRow.modelData.key,value) }
     }
@@ -1380,7 +1385,7 @@ PanelWindow {
             id:interactionRows
             model:[
               {key:"floatingPreviewInteraction",label:"Interactive previews",values:["off","on"],labels:["Off","On"],section:"interaction"},
-              {key:"floatingPreviewActivation",label:"Start interacting",values:["explicit","click"],labels:["Interact control","First click"],section:"interaction"},
+              {key:"floatingPreviewActivation",label:"Click on a passive preview",values:["explicit","ignore","click"],labels:["Restore window","Do nothing","Start interacting"],section:"interaction"},
               {key:"floatingPreviewKeyboard",label:"Application input",values:["mouse","click"],labels:["Mouse only","Mouse and keyboard"],section:"interaction"},
               {key:"floatingPreviewInteractionResize",label:"Resize while interacting",values:["off","on"],labels:["Off","On"],section:"interaction"},
               {key:"floatingPreviewFullscreen",label:"Fullscreen",values:["preview","desktop"],labels:["Inside preview","On desktop"],section:"interaction"},

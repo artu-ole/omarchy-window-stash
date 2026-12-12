@@ -394,7 +394,9 @@ Item {
   function restoreCard() {endNativeInteraction("restore");activated()}
   function activatePrimary() {
     if(interactionBusy || resizeResumePending) return
-    if(interactionEnabled && group.windows.length===1 && config.floatingPreviewActivation==="click") beginNativeInteraction()
+    if(group.windows.length>1) {activated();return}
+    if(config.floatingPreviewActivation==="ignore") return
+    if(interactionEnabled && config.floatingPreviewActivation==="click") beginNativeInteraction()
     else activated()
   }
   function observeSourceAspect() {
@@ -595,15 +597,17 @@ Item {
   }
   Ui.BorderSurface {
     id:interactionBar
-    readonly property real buttonSize:Math.max(10,Math.min(24,card.width/3-2,card.height-6))
+    readonly property bool showsInteract:card.config.floatingPreviewInteraction==="on" || card.interactionBusy
+    readonly property int buttonCount:showsInteract ? 3 : 2
+    readonly property real buttonSize:Math.max(10,Math.min(24,(card.width-4)/buttonCount,card.height-6))
     readonly property var placement:card.interactionBusy || card.resizeResumePending ? Interaction.controlsPlacement(card.visualRectOf(card),card.managementArea,width,height) : null
     parent:card.controlsOutside ? card.coordinateRoot : card
-    visible:card.visible && (card.interactionEnabled || card.interactionBusy) && !!card.displayRecord
+    visible:card.visible && (card.interactionEnabled || card.interactionBusy || card.config.floatingPreviewActivation==="ignore") && !!card.displayRecord
       && (card.group.windows.length===1 || card.interactionBusy)
       && (card.hovered || card.config.floatingPreviewControls==="always" || card.interactionBusy || card.resizeResumePending)
     x:card.controlsOutside && placement ? placement.x : Math.max(0,card.width-width-3)
     y:card.controlsOutside && placement ? placement.y : Math.min(3,Math.max(0,card.height-height))
-    width:buttonSize*3+4;height:buttonSize+4
+    width:buttonSize*buttonCount+4;height:buttonSize+4
     radius:Math.min(Style.cornerRadius,height/2)
     color:card.popupColors.background
     borderSpec:Border.surfaceSpec("popups","border",card.popupColors.border,Style.normalBorderWidth)
@@ -618,6 +622,7 @@ Item {
     StashActionButton {
       id:interactButton
       objectName:"floating-preview-interact"
+      visible:interactionBar.showsInteract
       property bool activeAtPress:false
       x:2;y:2;size:interactionBar.buttonSize
       iconText:card.interactionBusy || card.resizeResumePending ? "■" : "▶"
@@ -638,7 +643,7 @@ Item {
     StashActionButton {
       id:restoreButton
       objectName:"floating-preview-restore"
-      x:2+interactionBar.buttonSize;y:2;size:interactionBar.buttonSize
+      x:interactionBar.showsInteract ? 2+interactionBar.buttonSize : 2;y:2;size:interactionBar.buttonSize
       iconText:"↗";tooltipText:"Restore window"
       foreground:card.popupColors.text;animations:card.animations;animationSpeed:card.animationSpeed
       onClicked:card.restoreCard()
@@ -647,7 +652,7 @@ Item {
       id:manageButton
       objectName:"floating-preview-manage"
       property bool activeAtPress:false
-      x:2+interactionBar.buttonSize*2;y:2;size:interactionBar.buttonSize
+      x:restoreButton.x+interactionBar.buttonSize;y:2;size:interactionBar.buttonSize
       iconText:card.interactionBusy || card.resizeResumePending ? "✥" : "≡"
       tooltipText:card.interactionBusy || card.resizeResumePending ? "Stop interacting to move" : "Window actions"
       foreground:card.popupColors.text;animations:card.animations;animationSpeed:card.animationSpeed
