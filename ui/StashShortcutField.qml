@@ -10,6 +10,8 @@ ColumnLayout {
   required property var stash
   required property string settingKey
   required property string label
+  property string openHelpKey:""
+  signal helpToggled(string key)
   property string binding:""
   property string defaultBinding:""
   property string animations:"full"
@@ -22,6 +24,8 @@ ColumnLayout {
   readonly property var fonts:Style.font
   readonly property bool narrow:width<Style.space(360)
   readonly property alias field:input
+  readonly property alias helpButton:settingLabel.button
+  readonly property alias helpDescription:settingHelp
   Layout.fillWidth:true
   Layout.minimumWidth:0
   spacing:shortcut.metrics.xxs
@@ -55,7 +59,8 @@ ColumnLayout {
   function details(coordinateRoot) {
     return {key:settingKey,text:input.text,binding:binding,defaultBinding:defaultBinding,dirty:dirty,pending:awaiting,
       field:rectOf(input,coordinateRoot),fieldRect:rectOf(input,coordinateRoot),applyRect:rectOf(applyButton,coordinateRoot),
-      clearRect:rectOf(clearButton,coordinateRoot),defaultRect:rectOf(defaultButton,coordinateRoot)}
+      clearRect:rectOf(clearButton,coordinateRoot),defaultRect:rectOf(defaultButton,coordinateRoot),
+      helpRect:rectOf(helpButton,coordinateRoot),helpOpen:settingLabel.expanded}
   }
   onBindingChanged:syncBinding()
   Component.onCompleted:resetDraft()
@@ -75,14 +80,14 @@ ColumnLayout {
     columns:shortcut.narrow ? 1 : 2
     columnSpacing:shortcut.metrics.sm
     rowSpacing:shortcut.metrics.xxs
-    Text {
-      text:shortcut.label
-      textFormat:Text.PlainText
-      wrapMode:Text.Wrap
-      Layout.minimumWidth:0; Layout.fillWidth:true
-      Layout.maximumWidth:shortcut.width
-      color:shortcut.foreground
-      font.family:shortcut.fonts.family; font.pixelSize:shortcut.fonts.body
+    StashSettingLabel {
+      id:settingLabel
+      title:shortcut.label
+      settingKey:shortcut.settingKey
+      config:shortcut.stash.snapshot.settings
+      expanded:shortcut.openHelpKey===settingKey
+      foreground:shortcut.foreground
+      onToggle:shortcut.helpToggled(expanded ? "" : settingKey)
     }
     Text {
       visible:shortcut.dirty || shortcut.awaiting
@@ -106,6 +111,7 @@ ColumnLayout {
       id:input
       Layout.minimumWidth:0; Layout.fillWidth:true
       placeholderText:"Not bound"
+      Accessible.name:shortcut.label
       foreground:shortcut.foreground
       selectByMouse:true
       inputMethodHints:Qt.ImhNoPredictiveText | Qt.ImhNoAutoUppercase
@@ -114,10 +120,6 @@ ColumnLayout {
       Keys.onEscapePressed:function(event) {
         if (shortcut.dirty || shortcut.awaiting) { shortcut.resetDraft(); event.accepted=true }
         else event.accepted=false
-      }
-      Ui.PanelToolTip {
-        visible:input.hovered && !input.activeFocus
-        text:"Example: SUPER + SHIFT + Z. Leave empty to disable."
       }
     }
     Item {
@@ -162,4 +164,5 @@ ColumnLayout {
       }
     }
   }
+  StashSettingDescription { id:settingHelp; label:settingLabel }
 }

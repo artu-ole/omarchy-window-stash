@@ -1,10 +1,11 @@
-"""Check the running preview controls after Omarchy reloads a plugin checkout."""
+"""Check the running settings panel after Omarchy reloads a plugin checkout."""
 import json
 import subprocess
 import time
 
 
 EXPECTED_CHOICES = {
+    "presentation": [["dock", "Static dock"], ["bubbles", "Floating icons"], ["floating", "Floating dock"], ["previews", "Floating previews"]],
     "floatingPreviewInteraction": [["off", "Off"], ["on", "Manual"], ["always", "Always"]],
     "floatingPreviewKeyboardFocus": [["click", "On click"], ["hover", "Follow pointer"]],
     "floatingPreviewOverlap": [["prevent", "Prevent"], ["allow", "Allow"]],
@@ -47,7 +48,7 @@ def check_on_start(owner):
         choice = subprocess.run(["notify-send", "--app-name=Window Stash", "--wait", "--expire-time=30000",
                                  "--action=reload=Reload shell", "--action=later=Later",
                                  "Window Stash settings need a shell reload",
-                                 "Omarchy is displaying older preview controls. Reload the shell to use the updated settings."],
+                                 "Omarchy is displaying an older settings panel. Reload the shell to use the updated controls."],
                                 capture_output=True, text=True, timeout=35, check=True)
         if choice.stdout.strip() == "reload" and ui_state(owner) == "stale":
             # The accepting shell and its plugin processes end during the reload.

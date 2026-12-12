@@ -12,6 +12,7 @@ import qs.Commons as Commons
 import qs.Ui as Ui
 import "Model.js" as Model
 import "Motion.js" as Motion
+import "SettingsPages.js" as SettingsPages
 
 PanelWindow {
   id: surface
@@ -42,6 +43,41 @@ PanelWindow {
   property int createdShelfIcons:0
   property int exitSerial:0
   property var completedExits:[]
+  property string settingsSection:"general"
+  property string settingsHelpKey:""
+  onSettingsHelpKeyChanged:if (settingsHelpKey) Qt.callLater(revealSettingHelp)
+  function revealSettingHelp() {
+    if (!settingsHelpKey || !dialogOpen || renderDialogKind!=="settings") return
+    var rows=settingItems().concat(numberItems(),opacityItems(),shortcutItems())
+    var row=rows.find(function(item) {
+      return item && item.visible && (item.modelData ? item.modelData.key : item.settingKey)===surface.settingsHelpKey
+    })
+    if (!row) return
+    var top=row.mapToItem(settingsBody,0,0).y
+    var bottom=row.helpDescription.mapToItem(settingsBody,0,row.helpDescription.height).y
+    var inset=surface.metrics.sm
+    var availableBottom=settingsViewport.contentY+settingsViewport.height
+    if (bottom+inset>availableBottom || top<settingsViewport.contentY) {
+      settingsViewport.cancelFlick()
+      settingsViewport.contentY=Math.max(0,Math.min(top-inset,bottom+inset-settingsViewport.height,
+        settingsViewport.contentHeight-settingsViewport.height))
+    }
+  }
+  readonly property var settingsSections:[
+    {value:"general",label:"General"}, {value:"layout",label:"Layout"},
+    {value:"appearance",label:"Appearance"}, {value:"previews",label:"Previews"},
+    {value:"interaction",label:"Interaction"}, {value:"shortcuts",label:"Shortcuts"}
+  ].filter(function(section) {return section.value!=="interaction" || surface.previewMode})
+  function selectSettingsSection(key) {
+    if (settingsSection===key) return
+    settingsSection=key
+    settingsHelpKey=""
+    if (settingsViewport) {
+      settingsViewport.cancelFlick()
+      settingsViewport.contentY=0
+    }
+  }
+  onSettingsSectionsChanged:if (!previewMode && settingsSection==="interaction") selectSettingsSection("previews")
   property real settingsFormContentY:0
   property bool settingsScrollRestoring:false
   function recordExit(view,key,frames) {
@@ -344,19 +380,20 @@ PanelWindow {
     if (!item) return result
     var choices=settingItems(),numbers=numberItems(),opacities=opacityItems()
     for (var i=0;i<choices.length;i++) {
-      if (within(item,choices[i])) { result.key=choices[i].modelData.key;result.part="choice";return result }
+      if (within(item,choices[i])) { result.key=choices[i].modelData.key;result.part=within(item,choices[i].helpButton) ? "help" : "choice";return result }
     }
     for (var j=0;j<numbers.length;j++) {
-      if (within(item,numbers[j])) { result.key=numbers[j].modelData.key;result.part="number";return result }
+      if (within(item,numbers[j])) { result.key=numbers[j].modelData.key;result.part=within(item,numbers[j].helpButton) ? "help" : "number";return result }
     }
     for (var p=0;p<opacities.length;p++) {
-      if (within(item,opacities[p])) { result.key=opacities[p].modelData.key;result.part="slider";return result }
+      if (within(item,opacities[p])) { result.key=opacities[p].modelData.key;result.part=within(item,opacities[p].helpButton) ? "help" : "slider";return result }
     }
     var shortcuts=shortcutItems()
     for (var n=0;n<shortcuts.length;n++) {
       var row=shortcuts[n]
       if (!row || !within(item,row)) continue
       result.key=row.settingKey
+      if (within(item,row.helpButton)) {result.part="help";return result}
       var record=row.details(surface.contentItem),parts=["field","apply","clear","default"]
       for (var k=0;k<parts.length;k++) {
         var r=record[parts[k]+"Rect"]
@@ -402,6 +439,17 @@ PanelWindow {
       onClicked:surface.stash.closeDialog()
     }
   }
+  component ChoiceRows:Repeater { delegate:SettingChoice {} }
+  component SettingsPage:ColumnLayout {
+    required property string section
+    visible:surface.settingsSection===section
+    Layout.fillWidth:true; Layout.minimumWidth:0
+    spacing:surface.metrics.panelGap
+  }
+  component GroupHeading:Ui.PanelSectionHeader {
+    Layout.fillWidth:true; Layout.minimumWidth:0
+    wrapMode:Text.Wrap; foreground:surface.popupColors.text
+  }
   component SettingDropdown:Ui.Dropdown {
     id:selector
     property Controls.Popup boundedPopup:null
@@ -437,7 +485,7 @@ PanelWindow {
     }
   }
   function settingItems() {
-    var rows=[],repeaters=[generalRows,placementRows,iconRows,dockRows,motionRows,previewRows,floatingPreviewRows,interactionRows]
+    var rows=[],repeaters=[generalRows,placementRows,sizingRows,iconRows,dockRows,previewChromeRows,motionRows,previewRows,floatingUpdateRows,renderingRows,interactionRows]
     for (var i=0;i<repeaters.length;i++) {
       if (!repeaters[i]) continue
       for (var j=0;j<repeaters[i].count;j++) {
@@ -451,7 +499,7 @@ PanelWindow {
     var choices={}
     settingItems().forEach(function(item) {
       var row=item as SettingChoice
-      if (!row || ["floatingPreviewInteraction","floatingPreviewKeyboardFocus","floatingPreviewOverlap"].indexOf(row.modelData.key)<0) return
+      if (!row || ["presentation","floatingPreviewInteraction","floatingPreviewKeyboardFocus","floatingPreviewOverlap"].indexOf(row.modelData.key)<0) return
       var popup=row.selector.boundedPopup
       var list=popup ? popup.contentItem as ListView : null
       if (list && list.model) choices[row.modelData.key]=list.model.map(function(option) {
@@ -469,10 +517,21 @@ PanelWindow {
     if(interactionExitRow) rows.push(interactionExitRow)
     return rows
   }
+  component SettingLabel:StashSettingLabel {
+    required property var setting
+    title:surface.previewMode && setting.previewLabel ? setting.previewLabel : setting.label
+    settingKey:setting.key
+    config:surface.config
+    expanded:surface.settingsHelpKey===settingKey
+    foreground:surface.popupColors.text
+    onToggle:surface.settingsHelpKey=expanded ? "" : settingKey
+  }
   component SettingChoice:GridLayout {
     id:settingRow
     required property var modelData
     readonly property alias selector:settingDropdown
+    readonly property alias helpButton:settingLabel.button
+    readonly property alias helpDescription:settingHelp
     visible:(["previewSize","previewPlacement","previewTitles"].indexOf(modelData.key)<0 || surface.previewsEnabled)
       && (modelData.key!=="livePreviewCompatibility" || surface.livePreviewsEnabled)
       && (modelData.key!=="hoverPreview" || !surface.previewMode)
@@ -492,17 +551,13 @@ PanelWindow {
     Layout.fillWidth:true; Layout.minimumWidth:0
     columns:width<Style.space(400) ? 1 : 2
     columnSpacing:surface.metrics.sm; rowSpacing:surface.metrics.xxs
-    Text {
-      text:settingRow.modelData.label
-      wrapMode:Text.Wrap; Layout.minimumWidth:0; Layout.fillWidth:true
-      color:surface.popupColors.text
-      font.family:surface.fonts.family; font.pixelSize:surface.fonts.body
-    }
+    SettingLabel { id:settingLabel; setting:settingRow.modelData }
     SettingDropdown {
       id:settingDropdown
       Layout.minimumWidth:0; Layout.maximumWidth:Math.max(0,settingRow.width); Layout.fillWidth:settingRow.columns===1
       Layout.preferredWidth:settingRow.columns===1 ? settingRow.width : Math.min(surface.metrics.dropdownWidth,settingRow.width*.55)
       showLabel:false
+      Accessible.name:settingLabel.title
       readonly property bool passiveClickWithoutInput:settingRow.modelData.key==="floatingPreviewActivation" && surface.config.floatingPreviewInteraction==="off"
       function selectedValue() {
         var current=surface.config[settingRow.modelData.key]
@@ -516,22 +571,20 @@ PanelWindow {
       }
       onChanged:function(value) { surface.stash.setting(settingRow.modelData.key,value) }
     }
+    StashSettingDescription { id:settingHelp; label:settingLabel; Layout.columnSpan:settingRow.columns }
   }
   component SettingNumber:GridLayout {
     id:settingRow
     required property var modelData
     readonly property alias numberField:settingNumber
+    readonly property alias helpButton:settingLabel.button
+    readonly property alias helpDescription:settingHelp
     visible:(modelData.key!=="dockCornerRadius" || (!surface.bubbleMode && !surface.previewMode && surface.dockFrameVisible && surface.config.dockCorners==="custom"))
       && (["previewDelay","previewHideDelay"].indexOf(modelData.key)<0 || surface.previewsEnabled)
     Layout.fillWidth:true; Layout.minimumWidth:0
     columns:width<Style.space(400) ? 1 : 2
     columnSpacing:surface.metrics.sm; rowSpacing:surface.metrics.xxs
-    Text {
-      text:settingRow.modelData.label
-      wrapMode:Text.Wrap; Layout.minimumWidth:0; Layout.fillWidth:true
-      color:surface.popupColors.text
-      font.family:surface.fonts.family; font.pixelSize:surface.fonts.body
-    }
+    SettingLabel { id:settingLabel; setting:settingRow.modelData }
     Ui.NumberField {
       id:settingNumber
       Layout.minimumWidth:0; Layout.maximumWidth:Math.max(0,settingRow.width); Layout.fillWidth:settingRow.columns===1
@@ -542,11 +595,14 @@ PanelWindow {
       foreground:surface.popupColors.text
       onModified:function(value) { surface.stash.setting(settingRow.modelData.key,value) }
     }
+    StashSettingDescription { id:settingHelp; label:settingLabel; Layout.columnSpan:settingRow.columns }
   }
   component SettingOpacity:GridLayout {
     id:settingRow
     required property var modelData
     readonly property alias slider:settingSlider
+    readonly property alias helpButton:settingLabel.button
+    readonly property alias helpDescription:settingHelp
     visible:modelData.key!=="dockOpacity" || (!surface.bubbleMode && !surface.previewMode && surface.dockFrameVisible)
     Layout.fillWidth:true; Layout.minimumWidth:0
     columns:width<Style.space(400) ? 1 : 2
@@ -555,12 +611,7 @@ PanelWindow {
       var next=Math.max(0,Math.min(100,Math.round(value)))
       if (next!==settingSlider.value) surface.stash.setting(modelData.key,next)
     }
-    Text {
-      text:settingRow.modelData.label; textFormat:Text.PlainText
-      wrapMode:Text.Wrap; Layout.minimumWidth:0; Layout.fillWidth:true
-      color:surface.popupColors.text
-      font.family:surface.fonts.family; font.pixelSize:surface.fonts.body
-    }
+    SettingLabel { id:settingLabel; setting:settingRow.modelData }
     RowLayout {
       Layout.minimumWidth:0; Layout.maximumWidth:Math.max(0,settingRow.width); Layout.fillWidth:settingRow.columns===1
       Layout.preferredWidth:settingRow.columns===1 ? settingRow.width : Math.min(surface.metrics.dropdownWidth,settingRow.width*.55)
@@ -576,7 +627,7 @@ PanelWindow {
         }
         activeFocusOnTab:true
         Accessible.role:Accessible.Slider
-        Accessible.name:settingRow.modelData.label
+        Accessible.name:settingLabel.title
         Accessible.description:Math.round(liveValue)+"%"
         Accessible.onIncreaseAction:settingRow.save(value+1)
         Accessible.onDecreaseAction:settingRow.save(value-1)
@@ -614,6 +665,7 @@ PanelWindow {
         font.family:surface.fonts.family; font.pixelSize:surface.fonts.body
       }
     }
+    StashSettingDescription { id:settingHelp; label:settingLabel; Layout.columnSpan:settingRow.columns }
   }
   function details() {
     var menuDetails=contextMenu.details()
@@ -625,11 +677,12 @@ PanelWindow {
       if (b) (b.retiring ? exiting : points).push({key:b.group.key, x:b.x, y:b.y, width:b.width, height:b.height,
         shape:b.iconShape, radius:b.hitRadius,animating:b.positionAnimating,held:b.positionHeld,appearance:b.appearance()})
     }
-    var controls = []
+    var controls = [],openHelpRect=null
     var rows=settingItems()
     for (var j=0;j<rows.length;j++) {
       var row=rows[j] as SettingChoice
-      if (row) controls.push({key:row.modelData.key,section:row.modelData.section,value:row.selector.value,
+      if (row && row.visible && row.modelData.key===settingsHelpKey) openHelpRect=itemRect(row.helpDescription)
+      if (row) controls.push({helpButton:itemRect(row.helpButton),key:row.modelData.key,section:(row.parent as SettingsPage).section,value:row.selector.value,
         open:row.selector.popupOpen,visible:row.visible,rect:itemRect(row.selector),popupRect:row.selector.popupRect(),
         popupCurrentRect:row.selector.popupCurrentRect()})
     }
@@ -637,7 +690,8 @@ PanelWindow {
     var opacityRows=opacityItems()
     for (var k=0;k<opacityRows.length;k++) {
       var opacityRow=opacityRows[k] as SettingOpacity
-      if (opacityRow) opacityControls.push({key:opacityRow.modelData.key,value:opacityRow.slider.value,
+      if (opacityRow && opacityRow.visible && opacityRow.modelData.key===settingsHelpKey) openHelpRect=itemRect(opacityRow.helpDescription)
+      if (opacityRow) opacityControls.push({helpButton:itemRect(opacityRow.helpButton),section:"appearance",key:opacityRow.modelData.key,value:opacityRow.slider.value,
         liveValue:Math.round(opacityRow.slider.liveValue),visible:opacityRow.visible,rect:itemRect(opacityRow.slider),
         knobSize:opacityRow.slider.knobSize,dragging:opacityRow.slider.dragging})
     }
@@ -645,12 +699,14 @@ PanelWindow {
     var shortcutFields=shortcutItems()
     for (var n=0;n<shortcutFields.length;n++) {
       var shortcut=shortcutFields[n]
-      if (shortcut) shortcutControls.push(Object.assign({section:shortcut===interactionExitRow ? "interaction" : "shortcuts",visible:shortcut.visible},shortcut.details(surface.contentItem)))
+      if (shortcut && shortcut.visible && shortcut.settingKey===settingsHelpKey) openHelpRect=itemRect(shortcut.helpDescription)
+      if (shortcut) shortcutControls.push(Object.assign({helpButton:itemRect(shortcut.helpButton),section:"shortcuts",visible:shortcut.visible},shortcut.details(surface.contentItem)))
     }
     var numericControls=[],numericItems=numberItems(),focusDetails=settingsFocusDetails()
     for (var q=0;q<numericItems.length;q++) {
       var number=numericItems[q] as SettingNumber
-      if (number) numericControls.push({key:number.modelData.key,value:number.numberField.value,
+      if (number && number.visible && number.modelData.key===settingsHelpKey) openHelpRect=itemRect(number.helpDescription)
+      if (number) numericControls.push({helpButton:itemRect(number.helpButton),section:number.modelData.section,key:number.modelData.key,value:number.numberField.value,
         visible:number.visible,rect:itemRect(number.numberField.field)})
     }
     return {screen:screen.name,workspaceId:activeWorkspaceId, width:width, height:height, eligible:windows.length,
@@ -674,13 +730,12 @@ PanelWindow {
       dialog:currentDialog,contextMenu:menuDetails,
       pickerCount:picker.count, picker:itemRect(picker),
       settingControls:controls,
-      settingSections:[{key:"general",title:generalHeader.text,rect:itemRect(generalHeader)},
-        {key:"placement",title:placementHeader.text,rect:itemRect(placementHeader)},
-        {key:"appearance",title:appearanceHeader.text,rect:itemRect(appearanceHeader)},
-        {key:"motion",title:motionHeader.text,rect:itemRect(motionHeader)},
-        {key:"previews",title:previewsHeader.text,rect:itemRect(previewsHeader)},
-        {key:"interaction",title:interactionHeader.text,rect:itemRect(interactionHeader),visible:interactionHeader.visible},
-        {key:"shortcuts",title:shortcutsHeader.text,rect:itemRect(shortcutsHeader)}],
+      settingSections:surface.settingsSections.map(function(section,index) {
+        var button=sectionButtons.itemAt(index)
+        return {key:section.value,title:section.label,visible:true,active:section.value===surface.settingsSection,rect:button ? itemRect(button) : null}
+      }),
+      settingsNavigation:{current:surface.settingsSection,compact:dialog.compactNavigation,rect:itemRect(settingsSectionMenu),
+        menuRect:settingsSectionMenu.popupRect(),helpKey:surface.settingsHelpKey,helpRect:openHelpRect},
       settingsScroll:{rect:itemRect(settingsViewport),contentY:settingsViewport.contentY,contentHeight:settingsViewport.contentHeight,
         focusedRect:focusDetails.rect,activeFocusRect:focusDetails.activeRect,focusedKey:focusDetails.key,focusedPart:focusDetails.part,
         scrollbarRect:itemRect(settingsScrollbar),thumbRect:itemRect(settingsScrollbar.contentItem)},shortcutControls:shortcutControls,
@@ -721,6 +776,8 @@ PanelWindow {
     refreshInputMask()
     if (dialogOpen) floatingDock.close()
     else {
+      settingsHelpKey=""
+      settingsSectionMenu.close()
       var rows=settingItems()
       for (var i=0;i<rows.length;i++) {
         var row=rows[i] as SettingChoice
@@ -1106,16 +1163,16 @@ PanelWindow {
       surface.usableArea.width/4,surface.usableArea.height/4))
     readonly property real innerPadding:Math.max(0,Math.min(compact ? surface.metrics.sm : surface.metrics.popupPadding,
       surface.usableArea.width/8,surface.usableArea.height/8))
+    readonly property bool compactNavigation:width<Style.space(660) || availableHeight<Style.space(330)
     readonly property real availableHeight:Math.max(0,surface.usableArea.height-outerPadding*2)
     readonly property real bodyHeight:Math.max(0,availableHeight-innerPadding*2-borderTop-borderBottom)
     visible:surface.dialogOpen || surface.dialogReveal>0
     enabled:surface.dialogOpen
     opacity:surface.dialogReveal
     scale:Motion.full(surface.animations) ? 0.97+surface.dialogReveal*0.03 : 1
-    width:Math.max(0,Math.min(Style.space(560),surface.usableArea.width-outerPadding*2))
-    // The scroll viewport fills this card. Its layout height is an output,
-    // so size Settings from the form itself when opening or changing modes.
-    height:Math.max(0,Math.min(availableHeight,(settingsMode ? settingsBody.implicitHeight : contents.implicitHeight)+innerPadding*2+borderTop+borderBottom))
+    width:Math.max(0,Math.min(Style.space(settingsMode ? 744 : 560),surface.usableArea.width-outerPadding*2))
+    // Keep navigation stationary when switching pages or expanding a setting.
+    height:Math.max(0,Math.min(availableHeight,(settingsMode ? Style.space(440) : contents.implicitHeight)+innerPadding*2+borderTop+borderBottom))
     x:surface.usableArea.x+(surface.usableArea.width-width)/2
     y:surface.usableArea.y+(surface.usableArea.height-height)/2
     radius: Style.cornerRadius
@@ -1128,6 +1185,7 @@ PanelWindow {
     })
     Keys.onEscapePressed: {
       if (surface.stash.resetConfirmation) surface.stash.cancelResetSettings()
+      else if (surface.settingsHelpKey!=="") surface.settingsHelpKey=""
       else surface.stash.closeDialog()
     }
     MouseArea { anchors.fill: parent } // Keep clicks on card padding inside the dialog.
@@ -1209,318 +1267,326 @@ PanelWindow {
         font.family: surface.fonts.family
         font.pixelSize: surface.fonts.body
       }
-      Flickable {
-        id:settingsViewport
+      DialogHeading {
+        id:settingsHeading
+        visible:dialog.settingsMode
+        title:surface.stash.resetConfirmation ? "Reset settings?" : "Window Stash settings"
+      }
+      Ui.PanelSeparator { visible:dialog.settingsMode; Layout.fillWidth:true; foreground:surface.popupColors.text }
+      SettingDropdown {
+        id:settingsSectionMenu
+        visible:dialog.settingsMode && dialog.compactNavigation && !surface.stash.resetConfirmation
+        Layout.fillWidth:true; Layout.minimumWidth:0
+        showLabel:false; label:"Settings section"
+        Accessible.name:"Settings section"
+        value:surface.settingsSection
+        options:surface.settingsSections
+        onChanged:function(section) {surface.selectSettingsSection(section)}
+        Connections {
+          target:surface
+          function onSettingsSectionChanged() {settingsSectionMenu.value=surface.settingsSection}
+        }
+      }
+      RowLayout {
         visible:dialog.settingsMode
         Layout.fillWidth:true; Layout.fillHeight:true
         Layout.minimumWidth:0; Layout.minimumHeight:0
-        Layout.preferredHeight:Math.min(contentHeight,dialog.bodyHeight)
-        contentWidth:width; contentHeight:settingsBody.implicitHeight
-        boundsBehavior:Flickable.StopAtBounds
-        flickableDirection:Flickable.VerticalFlick
-        interactive:!iconOpacityRow.slider.dragging && !dockOpacityRow.slider.dragging
-        clip:true
-        onHeightChanged:settingsFocusDelay.restart()
-        onContentYChanged:if (!surface.stash.resetConfirmation && !surface.settingsScrollRestoring)
-          surface.settingsFormContentY=contentY
+        spacing:surface.metrics.popupPadding
         ColumnLayout {
-          id:settingsBody
-          width:Math.max(0,settingsViewport.width-surface.metrics.sm*2)
-          height:implicitHeight
-          spacing:surface.metrics.rowGap
-          DialogHeading {
-            id:settingsHeading
-            title:surface.stash.resetConfirmation ? "Reset settings?" : "Window Stash settings"
-          }
-          Ui.PanelSeparator { Layout.fillWidth:true; foreground:surface.popupColors.text }
-          Text {
-            id:settingsErrorText
-            visible:surface.stash.lastError!==""
-            text:surface.stash.lastError
-            textFormat:Text.PlainText
-            color:Commons.Color.urgent
-            font.family:surface.fonts.family; font.pixelSize:surface.fonts.body
-            wrapMode:Text.Wrap; Layout.fillWidth:true; Layout.minimumWidth:0
-          }
-          ColumnLayout {
-            id:bridgeUpdatePane
-            visible:!surface.stash.resetConfirmation && surface.stash.bridgeSupportVisible
-            Layout.fillWidth:true;Layout.minimumWidth:0
-            spacing:surface.metrics.rowGap
-            Text {
-              id:bridgeStatusText
-              text:surface.stash.bridgeSupportText
-              textFormat:Text.PlainText
-              color:surface.stash.bridgeSupportError ? Commons.Color.urgent : surface.popupColors.text
-              font.family:surface.fonts.family;font.pixelSize:surface.fonts.body
-              wrapMode:Text.Wrap;Layout.fillWidth:true;Layout.minimumWidth:0
+          id:sectionRail
+          visible:!dialog.compactNavigation && !surface.stash.resetConfirmation
+          Layout.preferredWidth:Style.space(138); Layout.maximumWidth:Style.space(138)
+          Layout.fillWidth:false; Layout.alignment:Qt.AlignTop
+          spacing:surface.metrics.xxs
+          function selectAt(index) {
+            var button=sectionButtons.itemAt(Math.max(0,Math.min(index,sectionButtons.count-1)))
+            if (button) {
+              surface.selectSettingsSection(button.modelData.value)
+              button.forceActiveFocus(Qt.TabFocusReason)
             }
-            GridLayout {
-              id:bridgeUpdateActions
-              Layout.fillWidth:true;Layout.minimumWidth:0
-              columns:width<bridgeReloadButton.implicitWidth+bridgeLaterButton.implicitWidth+surface.metrics.sm ? 1 : 2
-              columnSpacing:surface.metrics.sm;rowSpacing:surface.metrics.sm
-              StashButton {
-                id:bridgeReloadButton
-                visible:!surface.stash.bridgeReloadBlocked
-                text:surface.stash.bridgeReloadBusy ? "Reloading…" : "Reload preview support"
-                tooltipText:"Reload preview support without closing applications"
-                enabled:!surface.stash.settingsBusy && surface.stash.lifecycleReady
-                focusable:true;Layout.minimumWidth:0;Layout.fillWidth:bridgeUpdateActions.columns===1
-                Layout.maximumWidth:bridgeUpdateActions.width
-                animations:surface.animations;animationSpeed:surface.animationSpeed
-                foreground:surface.popupColors.text
-                onClicked:surface.stash.reloadPreviewSupport()
-              }
-              StashButton {
-                id:bridgeLaterButton
-                text:"Later";focusable:true
-                visible:surface.stash.bridgeUpdateRequired && !surface.stash.bridgeUpdateDeferred && !surface.stash.bridgeReloadBusy
-                Layout.minimumWidth:0;Layout.fillWidth:bridgeUpdateActions.columns===1
-                animations:surface.animations;animationSpeed:surface.animationSpeed
-                foreground:surface.popupColors.text
-                onClicked:surface.stash.deferBridgeUpdate()
-              }
-            }
-            Ui.PanelSeparator {Layout.fillWidth:true;Layout.minimumWidth:0;foreground:surface.popupColors.text}
-          }
-          ColumnLayout {
-            id:settingsContents
-            visible:!surface.stash.resetConfirmation
-            enabled:!surface.stash.settingsBusy
-            Layout.fillWidth:true; Layout.minimumWidth:0
-            spacing:surface.metrics.panelGap
-          Ui.PanelSectionHeader { id:generalHeader; text:"General"; Layout.fillWidth:true; Layout.minimumWidth:0; wrapMode:Text.Wrap; foreground:surface.popupColors.text }
-          Repeater {
-            id:generalRows
-            model:[
-              {key: "presentation", label: "Display mode", values: ["dock", "bubbles", "floating", "previews"], labels: ["Static dock", "Floating bubbles", "Floating dock", "Floating previews"], section: "general"},
-              {key: "scope", label: "Stash visibility", values: ["global", "workspace"], labels: ["Global", "Current workspace"], section: "general"},
-              {key: "grouping", label: "Grouping", values: ["window", "app"], labels: ["One per window", "One per app"], section: "general"},
-              {key: "restoreDestination", label: "Restore destination", values: ["current", "original"], labels: ["Current workspace", "Original workspace"], section: "general"}
-            ]
-            delegate:SettingChoice {}
-          }
-          StashButton { animations:surface.animations; animationSpeed:surface.animationSpeed; text:settingsBody.width<Style.space(220) ? "All windows" : "All stashed windows"; tooltipText:"All stashed windows"; focusable:true; foreground:surface.popupColors.text
-            Layout.maximumWidth:settingsBody.width
-            onClicked:surface.stash.allWindows(surface.screen.name) }
-          Ui.PanelSeparator { Layout.fillWidth:true; Layout.minimumWidth:0; foreground:surface.popupColors.text }
-          Ui.PanelSectionHeader { id:placementHeader; text:"Placement"; Layout.fillWidth:true; Layout.minimumWidth:0; wrapMode:Text.Wrap; foreground:surface.popupColors.text }
-          Repeater {
-            id:placementRows
-            model:[
-              {key: "dockSide", label: "Dock side", values: ["bottom", "top", "left", "right"], labels: ["Bottom", "Top", "Left", "Right"], section: "placement"},
-              {key: "staticDockLock", label: "Static dock position", values: ["locked", "unlocked"], labels: ["Locked", "Unlocked"], section: "placement"},
-              {key: "floatingPreviewOverlap", label: "Preview overlap", values: ["prevent", "allow"], labels: ["Prevent", "Allow"], section: "placement"},
-              {key: "floatingPreviewLock", label: "Preview placement", values: ["unlocked", "locked"], labels: ["Unlocked", "Locked"], section: "placement"},
-              {key: "floatingDirection", label: "Floating dock direction", values: ["vertical", "horizontal"], labels: ["Vertical", "Horizontal"], section: "placement"},
-              {key: "floatingPlacement", label: "Floating placement", values: ["edges", "free"], labels: ["Snap to edges", "Free placement"], section: "placement"}
-            ]
-            delegate:SettingChoice {}
-          }
-          Ui.PanelSeparator { Layout.fillWidth:true; Layout.minimumWidth:0; foreground:surface.popupColors.text }
-          Ui.PanelSectionHeader { id:appearanceHeader; text:"Appearance"; Layout.fillWidth:true; Layout.minimumWidth:0; wrapMode:Text.Wrap; foreground:surface.popupColors.text }
-          Repeater {
-            id:iconRows
-            model:[
-              {key: "iconFrame", label: surface.previewMode ? "Folded icon border/background" : "Icon border/background", values: ["shown", "hidden"], labels: ["Shown", "Hidden (larger icons)"], section: "appearance"},
-              {key: "iconShape", label: surface.previewMode ? "Folded icon shape" : "Icon shape", values: ["auto", "circle", "square", "rounded", "squircle"], labels: ["Automatic", "Circle", "Square", "Rounded square", "Squircle"], section: "appearance"},
-              {key: "sizePreset", label: surface.previewMode ? "Folded icon size" : "Icon and dock size", values: ["50", "75", "100", "125", "150", "175", "200", "250", "300"], labels: ["50%", "75%", "100% (Default)", "125%", "150%", "175%", "200%", "250%", "300%"], section: "appearance"}
-            ]
-            delegate:SettingChoice {}
-          }
-          SettingOpacity { id:iconOpacityRow; modelData:({key: "iconOpacity", label: surface.previewMode ? "Preview and icon opacity" : "Icon opacity", section: "appearance"}) }
-          Repeater {
-            id:dockRows
-            model:[
-              {key: "dockFrame", label: "Dock border/background", values: ["shown", "hidden"], labels: ["Shown", "Hidden"], section: "appearance"},
-              {key: "dockCorners", label: "Dock corners", values: ["theme", "custom"], labels: ["Follow desktop", "Custom"], section: "appearance"}
-            ]
-            delegate:SettingChoice {}
-          }
-          SettingNumber { id:radiusRow; modelData:({key: "dockCornerRadius", label: "Corner radius (px)", maximum: 64, defaultValue: 12, section: "appearance"}) }
-          SettingOpacity { id:dockOpacityRow; modelData:({key: "dockOpacity", label: "Dock opacity", section: "appearance"}) }
-          Ui.PanelSeparator { Layout.fillWidth:true; Layout.minimumWidth:0; foreground:surface.popupColors.text }
-          Ui.PanelSectionHeader { id:motionHeader; text:"Motion"; Layout.fillWidth:true; Layout.minimumWidth:0; wrapMode:Text.Wrap; foreground:surface.popupColors.text }
-          Repeater {
-            id:motionRows
-            model:[
-              {key: "animations", label: "Animations", values: ["full", "reduced", "off"], labels: ["Full", "Reduced", "Off"], section: "motion"},
-              {key: "animationSpeed", label: "Animation speed", values: ["slow", "relaxed", "normal", "fast", "ultrafast"], labels: ["Slow (0.5×)", "Relaxed (0.75×)", "Normal", "Fast (1.5×)", "Ultrafast (2.5×)"], section: "motion"},
-              {key: "dragMotion", label: "Drag motion", values: ["physics", "direct"], labels: ["Physics", "Direct"], section: "motion"},
-              {key: "floatingAnimation", label: "Unfold animation", values: ["arc", "glide", "cascade", "spring", "swing", "matryoshka", "matryoshka-hop", "jumping"], labels: ["Arc", "Glide", "Cascade", "Spring", "Swing", "Matryoshka", "Matryoshka hops", "Jumping"], section: "motion"}
-            ]
-            delegate:SettingChoice {}
-          }
-          Ui.PanelSeparator { Layout.fillWidth:true; Layout.minimumWidth:0; foreground:surface.popupColors.text }
-          Ui.PanelSectionHeader { id:previewsHeader; text:"Previews"; Layout.fillWidth:true; Layout.minimumWidth:0; wrapMode:Text.Wrap; foreground:surface.popupColors.text }
-          Repeater {
-            id:floatingPreviewRows
-            model:[
-              {key:"floatingPreviewSizing", label:"Preview sizing", values:["free","preset"], labels:["Resize directly","Size presets"], section:"previews"},
-              {key:"floatingPreviewScale", label:"Preview scale", values:["50","75","100","125","150","175","200","250","300"], labels:["50%","75%","100%","125%","150%","175%","200%","250%","300%"], section:"previews"},
-              {key:"floatingPreviewResizeRate", label:"Resize updates", values:["realtime","balanced","release"], labels:["Responsive","Balanced","On release"], section:"previews"},
-              {key:"floatingPreviewUpdate", label:"Preview updates", values:["still","hover","live"], labels:["Snapshot","Live on hover","Always live"], section:"previews"},
-              {key:"floatingPreviewTitles", label:"Preview title strip", values:["hidden","shown"], labels:["Hidden","Shown"], section:"previews"},
-              {key:"floatingPreviewFrame", label:"Preview border/background", values:["hidden","shown"], labels:["Hidden","Shown"], section:"previews"}
-            ]
-            delegate:SettingChoice {}
-          }
-          Text {
-            visible:surface.previewMode
-            text:surface.config.floatingPreviewSizing==="free"
-              ? "Drag a side to change proportions or a corner to scale. Super + right drag resizes from anywhere on an unlocked preview."
-              : "App groups expand into individual window previews."
-            textFormat:Text.PlainText
-            color:surface.popupColors.text
-            font.family:surface.fonts.family; font.pixelSize:surface.fonts.caption
-            wrapMode:Text.Wrap; Layout.fillWidth:true; Layout.minimumWidth:0
           }
           Repeater {
-            id:previewRows
-            model:[
-              {key: "hoverPreview", label: "Hover preview", values: ["off", "still", "live"], labels: ["Off", "Still image", "Live"], section: "previews"},
-              {key: "livePreviewCompatibility", label: "Live preview support", values: ["standard", "enhanced"], labels: ["Standard", "Enhanced"], section: "previews"},
-              {key: "previewSize", label: "Preview size", values: ["small", "medium", "large"], labels: ["Small", "Medium", "Large"], section: "previews"},
-              {key: "previewPlacement", label: "Preview placement", values: ["auto", "above", "below", "left", "right"], labels: ["Automatic", "Above", "Below", "Left", "Right"], section: "previews"},
-              {key: "previewTitles", label: "Preview titles", values: ["shown", "hidden"], labels: ["Shown", "Hidden"], section: "previews"}
-            ]
-            delegate:SettingChoice {}
-          }
-          Text {
-            visible:surface.livePreviewsEnabled && surface.config.livePreviewCompatibility==="enhanced"
-            text:surface.stash.previewCompatibilityError || "Keeps previewed apps rendering while hidden using an optional Hyprland extension. Other windows are unaffected."
-            textFormat:Text.PlainText
-            color:surface.stash.previewCompatibilityError ? Commons.Color.urgent : surface.popupColors.text
-            font.family:surface.fonts.family; font.pixelSize:surface.fonts.caption
-            wrapMode:Text.Wrap; Layout.fillWidth:true; Layout.minimumWidth:0
-          }
-          Ui.PanelSeparator {visible:surface.previewMode;Layout.fillWidth:true;Layout.minimumWidth:0;foreground:surface.popupColors.text}
-          Ui.PanelSectionHeader {id:interactionHeader;visible:surface.previewMode;text:"Preview interaction";Layout.fillWidth:true;Layout.minimumWidth:0;wrapMode:Text.Wrap;foreground:surface.popupColors.text}
-          Repeater {
-            id:interactionRows
-            model:[
-              {key:"floatingPreviewInteraction",label:"Preview interaction",values:["off","on","always"],labels:["Off","Manual","Always"],section:"interaction"},
-              {key:"floatingPreviewActivation",label:"Click on a passive preview",values:["explicit","ignore","click"],labels:["Restore window","Do nothing","Start interacting"],section:"interaction"},
-              {key:"floatingPreviewKeyboard",label:"Application input",values:["mouse","click"],labels:["Mouse only","Mouse and keyboard"],section:"interaction"},
-              {key:"floatingPreviewKeyboardFocus",label:"Keyboard focus",values:["click","hover"],labels:["On click","Follow pointer"],section:"interaction"},
-              {key:"floatingPreviewInteractionResize",label:"Resize handles during interaction",values:["off","on"],labels:["Off","On"],section:"interaction"},
-              {key:"floatingPreviewFullscreen",label:"Fullscreen",values:["preview","desktop"],labels:["Inside preview","On desktop"],section:"interaction"},
-              {key:"floatingPreviewInteractionFps",label:"Active frame rate",values:["30","60"],labels:["Up to 30 FPS","Up to 60 FPS"],section:"interaction"},
-              {key:"floatingPreviewControls",label:"Preview controls",values:["hover","always"],labels:["On hover","Always shown"],section:"interaction"}
-            ]
-            delegate:SettingChoice {}
-          }
-          StashShortcutField {
-            id:interactionExitRow
-            readonly property string canonicalDefault:(surface.stash.snapshot.shortcutDefaults || {}).floatingPreviewExitShortcut || ""
-            visible:surface.previewMode && surface.config.floatingPreviewInteraction!=="off"
-            enabled:!!surface.stash.snapshot.shortcutDefaults
-            stash:surface.stash;settingKey:"floatingPreviewExitShortcut";label:surface.config.floatingPreviewInteraction==="always" ? "Release preview focus" : "Stop interacting"
-            binding:surface.config.floatingPreviewExitShortcut===undefined ? canonicalDefault : surface.config.floatingPreviewExitShortcut
-            defaultBinding:canonicalDefault
-            animations:surface.animations;animationSpeed:surface.animationSpeed;foreground:surface.popupColors.text
-          }
-          Text {
-            visible:surface.previewMode && surface.config.floatingPreviewInteraction!=="off"
-            readonly property string inputError:surface.config.floatingPreviewInteraction==="always" ? surface.stash.previewSceneError || "" : surface.stash.previewInteractionError || ""
-            text:inputError || (surface.config.floatingPreviewInteraction==="always"
-              ? "Use the app directly in the preview. Super + left drag moves it. Use Restore for the full window or Manage for window actions."
-              : "Use Interact or Super + left click to enter the app. Clicking elsewhere ends interaction.")
-            textFormat:Text.PlainText
-            color:inputError ? Commons.Color.urgent : surface.popupColors.text
-            font.family:surface.fonts.family;font.pixelSize:surface.fonts.caption
-            wrapMode:Text.Wrap;Layout.fillWidth:true;Layout.minimumWidth:0
-          }
-          Repeater {
-            id:previewTimingRows
-            model:[
-              {key: "previewDelay", label: "Preview delay (ms)", maximum: 1500, defaultValue: 400, stepSize: 50, section: "previews"},
-              {key: "previewHideDelay", label: "Preview hide delay (ms)", maximum: 1000, defaultValue: 200, stepSize: 50, section: "previews"}
-            ]
-            delegate:SettingNumber {}
-          }
-          Ui.PanelSeparator { Layout.fillWidth:true; Layout.minimumWidth:0; foreground:surface.popupColors.text }
-          Ui.PanelSectionHeader { id:shortcutsHeader; text:"Keyboard shortcuts"; Layout.fillWidth:true; Layout.minimumWidth:0; wrapMode:Text.Wrap; foreground:surface.popupColors.text }
-          Repeater {
-            id:shortcutRows
-            model:[{key:"minimizeShortcut",label:"Minimize window"},
-              {key:"restoreLastShortcut",label:"Restore newest (last in, first out)"},
-              {key:"restoreOldestShortcut",label:"Restore oldest (first in, first out)"}]
-            delegate:StashShortcutField {
+            id:sectionButtons
+            model:surface.settingsSections
+            delegate:Ui.Button {
               required property var modelData
-              readonly property string canonicalDefault:(surface.stash.snapshot.shortcutDefaults || {})[modelData.key] || ""
-              enabled:!!surface.stash.snapshot.shortcutDefaults
-              stash:surface.stash; settingKey:modelData.key; label:modelData.label
-              binding:surface.config[modelData.key]===undefined ? canonicalDefault : surface.config[modelData.key]
-              defaultBinding:canonicalDefault
-              animations:surface.animations; animationSpeed:surface.animationSpeed; foreground:surface.popupColors.text
+              Layout.fillWidth:true
+              required property int index
+              text:modelData.label; leftAlign:true; focusable:true
+              activeFocusOnTab:selected
+              Keys.onPressed:function(event) {
+                switch (event.key) {
+                  case Qt.Key_Up: sectionRail.selectAt(index-1); break
+                  case Qt.Key_Down: sectionRail.selectAt(index+1); break
+                  case Qt.Key_Home: sectionRail.selectAt(0); break
+                  case Qt.Key_End: sectionRail.selectAt(sectionButtons.count-1); break
+                  default: return
+                }
+                event.accepted=true
+              }
+              selected:surface.settingsSection===modelData.value
+              Accessible.role:Accessible.PageTab
+              Accessible.name:text
+              Accessible.selected:selected
+              onClicked:surface.selectSettingsSection(modelData.value)
             }
           }
-          }
+        }
+        Rectangle {
+          visible:sectionRail.visible
+          Layout.preferredWidth:surface.metrics.hairline; Layout.fillHeight:true
+          color:surface.popupColors.border
+        }
+        Flickable {
+          id:settingsViewport
+          Layout.preferredWidth:Style.space(510)
+          visible:dialog.settingsMode
+          Layout.fillWidth:true; Layout.fillHeight:true
+          Layout.minimumWidth:0; Layout.minimumHeight:0
+          Layout.preferredHeight:Math.min(contentHeight,dialog.bodyHeight)
+          contentWidth:width; contentHeight:settingsBody.implicitHeight
+          boundsBehavior:Flickable.StopAtBounds
+          flickableDirection:Flickable.VerticalFlick
+          interactive:!iconOpacityRow.slider.dragging && !dockOpacityRow.slider.dragging
+          clip:true
+          onHeightChanged:settingsFocusDelay.restart()
+          onContentYChanged:if (!surface.stash.resetConfirmation && !surface.settingsScrollRestoring)
+            surface.settingsFormContentY=contentY
           ColumnLayout {
-            id:resetPane
-            visible:surface.stash.resetConfirmation
-            Layout.fillWidth:true; Layout.minimumWidth:0
+            id:settingsBody
+            width:Math.max(0,settingsViewport.width-surface.metrics.sm*2)
+            height:implicitHeight
             spacing:surface.metrics.rowGap
             Text {
-              Layout.fillWidth:true; Layout.minimumWidth:0
-              text:"Reset all Window Stash settings to their defaults, including keyboard shortcuts? Stashed windows and saved icon positions will be kept."
+              id:settingsErrorText
+              visible:surface.stash.lastError!==""
+              text:surface.stash.lastError
               textFormat:Text.PlainText
-              wrapMode:Text.Wrap
-              color:surface.popupColors.text
+              color:Commons.Color.urgent
               font.family:surface.fonts.family; font.pixelSize:surface.fonts.body
+              wrapMode:Text.Wrap; Layout.fillWidth:true; Layout.minimumWidth:0
             }
-            GridLayout {
-              id:resetActions
+            ColumnLayout {
+              id:bridgeUpdatePane
+              visible:!surface.stash.resetConfirmation && surface.stash.bridgeSupportVisible
+              Layout.fillWidth:true;Layout.minimumWidth:0
+              spacing:surface.metrics.rowGap
+              Text {
+                id:bridgeStatusText
+                text:surface.stash.bridgeSupportText
+                textFormat:Text.PlainText
+                color:surface.stash.bridgeSupportError ? Commons.Color.urgent : surface.popupColors.text
+                font.family:surface.fonts.family;font.pixelSize:surface.fonts.body
+                wrapMode:Text.Wrap;Layout.fillWidth:true;Layout.minimumWidth:0
+              }
+              GridLayout {
+                id:bridgeUpdateActions
+                Layout.fillWidth:true;Layout.minimumWidth:0
+                columns:width<bridgeReloadButton.implicitWidth+bridgeLaterButton.implicitWidth+surface.metrics.sm ? 1 : 2
+                columnSpacing:surface.metrics.sm;rowSpacing:surface.metrics.sm
+                StashButton {
+                  id:bridgeReloadButton
+                  visible:!surface.stash.bridgeReloadBlocked
+                  text:surface.stash.bridgeReloadBusy ? "Reloading…" : "Reload preview support"
+                  tooltipText:"Reload preview support without closing applications"
+                  enabled:!surface.stash.settingsBusy && surface.stash.lifecycleReady
+                  focusable:true;Layout.minimumWidth:0;Layout.fillWidth:bridgeUpdateActions.columns===1
+                  Layout.maximumWidth:bridgeUpdateActions.width
+                  animations:surface.animations;animationSpeed:surface.animationSpeed
+                  foreground:surface.popupColors.text
+                  onClicked:surface.stash.reloadPreviewSupport()
+                }
+                StashButton {
+                  id:bridgeLaterButton
+                  text:"Later";focusable:true
+                  visible:surface.stash.bridgeUpdateRequired && !surface.stash.bridgeUpdateDeferred && !surface.stash.bridgeReloadBusy
+                  Layout.minimumWidth:0;Layout.fillWidth:bridgeUpdateActions.columns===1
+                  animations:surface.animations;animationSpeed:surface.animationSpeed
+                  foreground:surface.popupColors.text
+                  onClicked:surface.stash.deferBridgeUpdate()
+                }
+              }
+              Ui.PanelSeparator {Layout.fillWidth:true;Layout.minimumWidth:0;foreground:surface.popupColors.text}
+            }
+            ColumnLayout {
+              id:settingsContents
+              visible:!surface.stash.resetConfirmation
+              enabled:!surface.stash.settingsBusy
               Layout.fillWidth:true; Layout.minimumWidth:0
-              columns:width<resetCancel.implicitWidth+resetConfirm.implicitWidth+surface.metrics.sm ? 1 : 3
-              columnSpacing:surface.metrics.sm; rowSpacing:surface.metrics.sm
-              Item { visible:resetActions.columns===3; Layout.fillWidth:true }
-              StashButton {
-                id:resetCancel
-                text:"Cancel"; focusable:true
-                Layout.minimumWidth:0; Layout.fillWidth:resetActions.columns===1
-                enabled:!surface.stash.resetBusy
-                animations:surface.animations; animationSpeed:surface.animationSpeed
-                foreground:surface.popupColors.text
-                onClicked:surface.stash.cancelResetSettings()
+              spacing:surface.metrics.panelGap
+              Text {
+                visible:!dialog.compactNavigation
+                text:settingsSectionMenu.currentLabel()
+                textFormat:Text.PlainText
+                color:surface.popupColors.text; font.family:surface.fonts.family
+                font.pixelSize:surface.fonts.subtitle; font.bold:true
+                Layout.fillWidth:true
               }
-              StashButton {
-                id:resetConfirm
-                text:settingsBody.width<Style.space(220) ? "Reset" : "Reset to defaults"
-                tooltipText:"Reset to defaults"; focusable:true
-                Layout.minimumWidth:0; Layout.fillWidth:resetActions.columns===1
-                enabled:!surface.stash.settingsBusy
-                animations:surface.animations; animationSpeed:surface.animationSpeed
-                foreground:surface.popupColors.text
-                onClicked:surface.stash.resetSettings()
+              SettingsPage {
+                section:"general"
+                ChoiceRows { id:generalRows; model:SettingsPages.groups.generalRows }
+                Ui.PanelSeparator { Layout.fillWidth:true; foreground:surface.popupColors.text }
+                GridLayout {
+                  Layout.minimumWidth:0
+                  columns:settingsBody.width<allStashed.implicitWidth+resetRequest.implicitWidth+surface.metrics.sm ? 1 : 2
+                  rowSpacing:surface.metrics.sm; columnSpacing:surface.metrics.sm
+                  Layout.alignment:Qt.AlignLeft
+                  StashButton {
+                    id:allStashed
+                    text:"All stashed windows"; focusable:true; bordered:true
+                    Layout.maximumWidth:settingsBody.width
+                    foreground:surface.popupColors.text
+                    animations:surface.animations; animationSpeed:surface.animationSpeed
+                    onClicked:surface.stash.allWindows(surface.screen.name)
+                  }
+                  StashButton {
+                    id:resetRequest
+                    enabled:!surface.stash.settingsBusy && surface.stash.deferredSettings.length===0
+                    text:"Reset to defaults"; focusable:true; bordered:true
+                    Layout.maximumWidth:settingsBody.width
+                    foreground:surface.popupColors.text
+                    animations:surface.animations; animationSpeed:surface.animationSpeed
+                    onClicked:surface.stash.askResetSettings()
+                  }
+                }
+              }
+              SettingsPage {
+                section:"layout"
+                ChoiceRows { id:placementRows; model:SettingsPages.groups.placementRows }
+                GroupHeading { text:"Preview size"; visible:surface.previewMode }
+                ChoiceRows { id:sizingRows; model:SettingsPages.groups.sizingRows }
+              }
+              SettingsPage {
+                section:"appearance"
+                GroupHeading { text:"Window frame"; visible:surface.previewMode }
+                ChoiceRows { id:previewChromeRows; model:SettingsPages.groups.previewChromeRows }
+                GroupHeading { text:"Folded icons"; visible:surface.previewMode }
+                ChoiceRows { id:iconRows; model:SettingsPages.groups.iconRows }
+                SettingOpacity { id:iconOpacityRow; modelData:({key:"iconOpacity", label:surface.previewMode ? "Preview and icon opacity" : "Icon opacity", section:"appearance"}) }
+                GroupHeading { text:"Dock"; visible:surface.floatingMode || surface.config.presentation==="dock" }
+                ChoiceRows { id:dockRows; model:SettingsPages.groups.dockRows }
+                SettingNumber { id:radiusRow; modelData:({key:"dockCornerRadius", label:"Corner radius (px)", maximum:64, defaultValue:12, section:"appearance"}) }
+                SettingOpacity { id:dockOpacityRow; modelData:({key:"dockOpacity", label:"Dock opacity", section:"appearance"}) }
+                GroupHeading { text:"Motion" }
+                ChoiceRows { id:motionRows; model:SettingsPages.groups.motionRows }
+              }
+              SettingsPage {
+                section:"previews"
+                ChoiceRows { id:floatingUpdateRows; model:SettingsPages.groups.floatingUpdateRows }
+                ChoiceRows { id:previewRows; model:SettingsPages.groups.previewRows }
+                Repeater {
+                  id:previewTimingRows
+                  model:[
+                    {key: "previewDelay", label: "Preview delay (ms)", maximum: 1500, defaultValue: 400, stepSize: 50, section: "previews"},
+                    {key: "previewHideDelay", label: "Preview hide delay (ms)", maximum: 1000, defaultValue: 200, stepSize: 50, section: "previews"}
+                  ]
+                  delegate:SettingNumber {}
+                }
+                ChoiceRows { id:renderingRows; model:SettingsPages.groups.renderingRows }
+                Text {
+                  visible:surface.livePreviewsEnabled && surface.config.livePreviewCompatibility==="enhanced" && text!==""
+                  text:surface.stash.previewCompatibilityError || ""
+                  textFormat:Text.PlainText
+                  color:Commons.Color.urgent; font.family:surface.fonts.family; font.pixelSize:surface.fonts.caption
+                  wrapMode:Text.Wrap; Layout.fillWidth:true; Layout.minimumWidth:0
+                }
+              }
+              SettingsPage {
+                section:"interaction"
+                ChoiceRows { id:interactionRows; model:SettingsPages.groups.interactionRows }
+                Text {
+                  visible:surface.config.floatingPreviewInteraction!=="off" && text!==""
+                  text:(surface.config.floatingPreviewInteraction==="always" ? surface.stash.previewSceneError : surface.stash.previewInteractionError) || ""
+                  textFormat:Text.PlainText
+                  color:Commons.Color.urgent; font.family:surface.fonts.family; font.pixelSize:surface.fonts.caption
+                  wrapMode:Text.Wrap; Layout.fillWidth:true; Layout.minimumWidth:0
+                }
+              }
+              SettingsPage {
+                section:"shortcuts"
+                Repeater {
+                  id:shortcutRows
+                  model:[{key:"minimizeShortcut",label:"Minimize window"},
+                    {key:"restoreLastShortcut",label:"Restore newest"},
+                    {key:"restoreOldestShortcut",label:"Restore oldest"}]
+                  delegate:StashShortcutField {
+                    required property var modelData
+                    readonly property string canonicalDefault:(surface.stash.snapshot.shortcutDefaults || {})[modelData.key] || ""
+                    enabled:!!surface.stash.snapshot.shortcutDefaults
+                    openHelpKey:surface.settingsHelpKey
+                    onHelpToggled:key=>surface.settingsHelpKey=key
+                    stash:surface.stash; settingKey:modelData.key; label:modelData.label
+                    binding:surface.config[modelData.key]===undefined ? canonicalDefault : surface.config[modelData.key]
+                    defaultBinding:canonicalDefault
+                    animations:surface.animations; animationSpeed:surface.animationSpeed; foreground:surface.popupColors.text
+                  }
+                }
+                StashShortcutField {
+                  id:interactionExitRow
+                  readonly property string canonicalDefault:(surface.stash.snapshot.shortcutDefaults || {}).floatingPreviewExitShortcut || ""
+                  visible:surface.previewMode && surface.config.floatingPreviewInteraction!=="off"
+                  enabled:!!surface.stash.snapshot.shortcutDefaults
+                  openHelpKey:surface.settingsHelpKey
+                  onHelpToggled:key=>surface.settingsHelpKey=key
+                  stash:surface.stash; settingKey:"floatingPreviewExitShortcut"
+                  label:surface.config.floatingPreviewInteraction==="always" ? "Release preview focus" : "Stop interacting"
+                  binding:surface.config.floatingPreviewExitShortcut===undefined ? canonicalDefault : surface.config.floatingPreviewExitShortcut
+                  defaultBinding:canonicalDefault
+                  animations:surface.animations;animationSpeed:surface.animationSpeed;foreground:surface.popupColors.text
+                }
               }
             }
+            ColumnLayout {
+              id:resetPane
+              visible:surface.stash.resetConfirmation
+              Layout.fillWidth:true; Layout.minimumWidth:0
+              spacing:surface.metrics.rowGap
+              Text {
+                Layout.fillWidth:true; Layout.minimumWidth:0
+                text:"Reset all Window Stash settings to their defaults, including keyboard shortcuts? Stashed windows and saved icon positions will be kept."
+                textFormat:Text.PlainText
+                wrapMode:Text.Wrap
+                color:surface.popupColors.text
+                font.family:surface.fonts.family; font.pixelSize:surface.fonts.body
+              }
+              GridLayout {
+                id:resetActions
+                Layout.fillWidth:true; Layout.minimumWidth:0
+                columns:width<resetCancel.implicitWidth+resetConfirm.implicitWidth+surface.metrics.sm ? 1 : 3
+                columnSpacing:surface.metrics.sm; rowSpacing:surface.metrics.sm
+                Item { visible:resetActions.columns===3; Layout.fillWidth:true }
+                StashButton {
+                  id:resetCancel
+                  text:"Cancel"; focusable:true
+                  Layout.minimumWidth:0; Layout.fillWidth:resetActions.columns===1
+                  enabled:!surface.stash.resetBusy
+                  animations:surface.animations; animationSpeed:surface.animationSpeed
+                  foreground:surface.popupColors.text
+                  onClicked:surface.stash.cancelResetSettings()
+                }
+                StashButton {
+                  id:resetConfirm
+                  text:settingsBody.width<Style.space(220) ? "Reset" : "Reset to defaults"
+                  tooltipText:"Reset to defaults"; focusable:true
+                  Layout.minimumWidth:0; Layout.fillWidth:resetActions.columns===1
+                  enabled:!surface.stash.settingsBusy
+                  animations:surface.animations; animationSpeed:surface.animationSpeed
+                  foreground:surface.popupColors.text
+                  onClicked:surface.stash.resetSettings()
+                }
+              }
+            }
+            Item { Layout.fillWidth:true; Layout.preferredHeight:surface.metrics.xxs }
           }
-          Ui.PanelSeparator { visible:!surface.stash.resetConfirmation; Layout.fillWidth:true; foreground:surface.popupColors.text }
-          StashButton {
-            id:resetRequest
-            visible:!surface.stash.resetConfirmation
-            text:surface.stash.resetBusy ? "Resetting…" : settingsBody.width<Style.space(220) ? "Reset" : "Reset to defaults"
-            tooltipText:"Reset to defaults"
-            Layout.maximumWidth:settingsBody.width
-            enabled:!surface.stash.settingsBusy && surface.stash.deferredSettings.length===0
-            focusable:true
-            animations:surface.animations; animationSpeed:surface.animationSpeed
-            foreground:surface.popupColors.text
-            onClicked:surface.stash.askResetSettings()
+          Controls.ScrollBar.vertical:Controls.ScrollBar {
+            id:settingsScrollbar
+            policy:Controls.ScrollBar.AsNeeded
+            interactive:true
+            minimumSize:Math.min(1,Style.space(24)/Math.max(1,height))
+            contentItem:Rectangle { implicitWidth:surface.metrics.sm; radius:Style.cornerRadius
+              color:Style.hoverStateColor(surface.popupColors.text,Commons.Color.accent); opacity:settingsScrollbar.active ? .6 : 0 }
+            background:Item {}
           }
-          Item { Layout.fillWidth:true; Layout.preferredHeight:surface.metrics.xxs }
-        }
-        Controls.ScrollBar.vertical:Controls.ScrollBar {
-          id:settingsScrollbar
-          policy:Controls.ScrollBar.AsNeeded
-          interactive:true
-          minimumSize:Math.min(1,Style.space(24)/Math.max(1,height))
-          contentItem:Rectangle { implicitWidth:surface.metrics.sm; radius:Style.cornerRadius
-            color:Style.hoverStateColor(surface.popupColors.text,Commons.Color.accent); opacity:settingsScrollbar.active ? .6 : 0 }
-          background:Item {}
         }
       }
     }
