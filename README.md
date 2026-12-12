@@ -10,7 +10,7 @@ Floating windows retain size and position; scrolling layouts retain window width
 |---|---|
 | Static dock | Any screen edge, bar clearance and overflow scrolling. Unlock to drag along the edge; lock to retain placement. |
 | Floating dock | Draggable stack; one window restores directly, multiple windows unfold into a row or column. |
-| Floating icons | Independent icons with edge gravity or free placement; called **Floating bubbles** in Settings. |
+| Floating icons | Independent icons you can snap to a screen edge or place freely. |
 | Floating previews | Resizable miniatures with snapshot/live updates, optional app interaction and fullscreen inside the preview. |
 
 All modes follow Omarchy's theme, support individual windows or app groups, and
@@ -52,8 +52,8 @@ and releases shortcuts. Updates and shell restarts retain the stash; preferences
 and positions survive removal. Occupied shortcuts stay inactive and report a
 conflict in Settings without replacing personal bindings.
 
-After an update, Window Stash checks the running preview settings controls.
-If the shell still displays an older control, choose **Reload shell** in the
+After an update, Window Stash checks the running settings panel.
+If the shell still displays an older version, choose **Reload shell** in the
 notification or run `omarchy restart shell` later. Older helper installations
 migrate automatically, preserving customized files and backing up legacy integrations.
 
@@ -88,21 +88,34 @@ omarchy-shell window-stash all
 
 ## Settings
 
-Settings apply immediately and live under `community.window-stash` in
-`$XDG_CONFIG_HOME/omarchy/shell.json`. Shortcut fields support Apply, disable and
-reset; duplicate/occupied chords are rejected. **Reset all** requires confirmation
-and retains stashed windows and positions. IPC accepts the keys below:
+Right-click a stashed item and choose **Settings**. Open a page from the sidebar
+or the menu on narrow screens. The **?** beside each setting expands or
+collapses an explanation of its options.
+
+| Page | Controls |
+|---|---|
+| General | Display mode, workspace visibility, grouping, restore destination and reset to defaults. |
+| Layout | Dock position, edge snapping, drag behavior, preview overlap and resizing. |
+| Appearance | Icon size and shape, frames, opacity and animations. |
+| Previews | Hover thumbnails, floating preview updates and rendering support. |
+| Interaction | App input, focus, controls and fullscreen. Available in **Floating previews** mode. |
+| Shortcuts | Minimize, restore newest or oldest, and release preview focus. |
+
+Settings apply immediately. For shortcuts, press Enter or choose **Apply**.
+**General → Reset to defaults** asks for confirmation and preserves stashed
+windows and positions. Preferences live under `community.window-stash` in
+`$XDG_CONFIG_HOME/omarchy/shell.json`. The same keys work through shell IPC.
 
 ```sh
 omarchy-shell window-stash configure presentation floating
 omarchy-shell window-stash configure sizePreset 150
 ```
 
-### Placement and appearance
+### Display, layout and appearance
 
 | Key | Default | Options / meaning |
 |---|---|---|
-| `presentation` | `floating` | `dock`, `floating`, `bubbles`, `previews` |
+| `presentation` | `floating` | `dock` (Static dock), `floating` (Floating dock), `bubbles` (Floating icons), `previews` (Floating previews) |
 | `scope` | `global` | `global`: shared across monitors; `workspace`: filter by original workspace, including restore shortcuts and Close all |
 | `restoreDestination` | `current` | `current`, `original` |
 | `grouping` | `window` | `window`, `app`; groups show a count badge |
@@ -155,7 +168,7 @@ to restore the original ratio. Locked placement or preset sizing disables resizi
 | `floatingPreviewResizeRate` | `realtime` | `realtime`: Responsive; `balanced`: fewer app updates; `release`: reflow on release |
 | `floatingPreviewTitles` / `floatingPreviewFrame` | `hidden` | `hidden`, `shown`; title/close strip and background/border |
 | `floatingPreviewLock` | `unlocked` | `unlocked`, `locked`; movement and resizing |
-| `floatingPreviewOverlap` | `prevent` | Choose **Allow** under **Placement → Preview overlap** to drag previews over one another. Click an exposed part to bring that preview to the front. |
+| `floatingPreviewOverlap` | `prevent` | Choose **Allow** under **Layout → Preview overlap** to drag previews over one another. Click an exposed part to bring that preview to the front. |
 
 Responsive/Balanced reshape drags temporarily update snapshots live, then resume
 the saved policy. Minimize over a preview to fold it into an icon. Clicking the
@@ -166,14 +179,15 @@ inherit icon appearance and placement settings.
 
 ### Preview interaction
 
-In **Floating previews → Preview interaction**, choose **Manual** to enter a window
-with **Interact** or **Super+left click**. Choose **Always** to send the first click,
+With **Floating previews** selected, open **Interaction → Interaction mode**.
+Choose **Manual** to enter a window with **Interact** or **Super+left click**.
+Choose **Always** to send the first click,
 scroll, or drag directly to the app. **Manage** opens window actions and **Restore**
 returns the full window. Group covers expand so you can select the exact window.
 
-To prevent accidental restores, set **Click on a passive preview** to **Do nothing**.
+To prevent accidental restores, set **Click on an inactive preview** to **Do nothing**.
 In Manual mode you can also choose **Start interacting**, which consumes the first
-click. Existing installations retain their click behavior.
+click.
 
 ![Using, resizing and scrolling a stashed Brave preview; optional interactive resize handles enabled.](docs/media/interactive-preview.gif)
 
@@ -263,8 +277,11 @@ headers; after a compositor upgrade, restart the session to run the matching bui
 | `restoreLastShortcut` | `SUPER + Z` |
 | `restoreOldestShortcut` | `SUPER + ALT + Z` |
 
-Empty values disable an action. Restore actions follow visibility scope and the
-configured destination. Updates preserve saved shortcuts, including disabled ones.
+Type a chord such as `SUPER + SHIFT + Z` and press Enter to save it. Use **×**
+to disable a shortcut or **↺** to reset it. An empty value also disables it.
+Duplicate or occupied chords are rejected. Restore actions follow visibility
+scope and the configured destination. Updates preserve saved shortcuts, including
+disabled ones.
 
 ## Development
 
