@@ -132,14 +132,14 @@ def activate(application):
     popup_button.set_size_request(120, 44)
     fixed.put(popup_button, 340, 24)
 
-    def show_popup(button):
+    def show_popup(button, side=Gtk.PositionType.BOTTOM):
         if state['popup'] is not None:
             state['popup'].unparent()
         popup = Gtk.Popover()
         popup.add_css_class('stash-popup')
         popup.set_parent(button)
         popup.set_autohide(True)
-        popup.set_position(Gtk.PositionType.BOTTOM)
+        popup.set_position(side)
         item = Gtk.Button(label='Choose popup item')
         item.connect('clicked', lambda widget: (emit('popup-choice'), popup.popdown()))
         popup.set_child(item)
@@ -158,6 +158,10 @@ def activate(application):
         GLib.timeout_add(100, popup_layout)
 
     popup_button.connect('clicked', show_popup)
+    edge_menu = Gtk.Button(label='Edge menu')
+    edge_menu.set_size_request(90, 44)
+    fixed.put(edge_menu, 892, 292)
+    edge_menu.connect('clicked', show_popup, Gtk.PositionType.RIGHT)
     dialog_button = Gtk.Button(label='Modal dialog')
     dialog_button.set_size_request(150, 44)
     fixed.put(dialog_button, 480, 24)

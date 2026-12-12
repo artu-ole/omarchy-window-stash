@@ -248,6 +248,7 @@ CFunctionHook* keyboardSendHook = nullptr;
 CFunctionHook* keybindHook = nullptr;
 CFunctionHook* renderWindowHook = nullptr;
 CFunctionHook* popupVisibleHook = nullptr;
+CFunctionHook* popupPositionHook = nullptr;
 CFunctionHook* rawFocusHook = nullptr;
 CFunctionHook* dispatchFocusHook = nullptr;
 CFunctionHook* windowActivateHook = nullptr;
@@ -3512,6 +3513,7 @@ int status(lua_State* state) {
     booleanField(state, "keyboard", keyboardSupported);
     booleanField(state, "exitShortcut", keybindHook != nullptr);
     booleanField(state, "popups", popupsSupported);
+    booleanField(state, "popupPlacement", popupPositionHook != nullptr);
     booleanField(state, "handoff", handoffSupported);
     booleanField(state, "constrainedFullscreen", constrainedFullscreenSupported);
     booleanField(state, "sourceGeometry", true);
@@ -3711,6 +3713,29 @@ void setupDragDrop() {
     }
 }
 
+void positionPreviewPopup(CXDGPopupResource* popup, const CBox& available, const Vector2D& topLevel) {
+    using Original = decltype(&positionPreviewPopup);
+    auto original = reinterpret_cast<Original>(popupPositionHook->m_original);
+    if (interaction && !endingInteraction && !reloadPending) {
+        const auto window = interaction->identity.window.lock();
+        if (window && sameWindow(interaction->identity, window.get(), true)) {
+            const auto root = BridgeView::xdgSurface(window);
+            auto parent = popup->m_parent.lock();
+            while (parent && parent != root && parent->m_popup)
+                parent = parent->m_popup->m_parent.lock();
+            if (root && parent == root) {
+                // Hyprland applies this popup's xdg_positioner rules (including
+                // submenu offsets) before sending its first configure. Input and
+                // capture then use the same compositor-owned surface geometry.
+                const auto size = window->size(Desktop::View::IGeometric::GEOMETRIC_CURRENT);
+                if (size.x > 0 && size.y > 0)
+                    return original(popup, CBox{topLevel, size}, topLevel);
+            }
+        }
+    }
+    original(popup, available, topLevel);
+}
+
 void setupPopups() {
     try {
 #if !STASH_HYPRLAND_057
@@ -3723,6 +3748,13 @@ void setupPopups() {
             if (*hook)
                 HyprlandAPI::removeFunctionHook(handle, *hook);
             *hook = nullptr;
+        }
+    }
+    if (popupsSupported) {
+        try {
+            popupPositionHook = optionalHook("applyPositioning", "CXDGPopupResource::applyPositioning(", reinterpret_cast<const void*>(&positionPreviewPopup));
+        } catch (const std::exception&) {
+            // Existing visible popups and the full-window fallback remain usable.
         }
     }
 }

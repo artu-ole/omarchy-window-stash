@@ -7,6 +7,7 @@ import tempfile
 import time
 
 from desktop_test import desktop_test
+from always_interactive import scene_ready
 from floating_previews import card, park, ready, seed
 from interactive_bridge import events, spawn_fixture
 from interactive_previews import active, assert_source, source_click, start, stopped
@@ -94,6 +95,30 @@ def main():
         shell('dismiss')
         wait(stopped, 'Mouse-only popup did not release on dismissal')
         print('PASS mouse-only popup rendering and item input preserve visible keyboard focus and do not silently enable typing', flush=True)
+
+        # This button asks GTK to open to the right, with only 18 source pixels
+        # left. The monitor has room for the menu, but the thumbnail does not.
+        for mode in ('on', 'always'):
+            configure('floatingPreviewInteraction', mode)
+            session.move(60, 120)
+            if mode == 'on':
+                start(session, record)
+            else:
+                wait(lambda: scene_ready((record,)), 'Always preview input unavailable')
+            layouts = len(events(log, 'popup-layout'))
+            chosen = len(events(log, 'popup-choice'))
+            source_click(session, record, 932/client['size'][0], 314/client['size'][1])
+            popup = wait(lambda: len(values := events(log, 'popup-layout')) > layouts and values[-1],
+                         'Edge menu did not report its placement')
+            assert_source(record, original)
+            assert popup['x'] < 892 and popup['x']+popup['width'] <= client['size'][0]+1, popup
+            wait(lambda: screenshot(session, record, popup) > .15, 'Repositioned menu pixels missing')
+            source_click(session, record, (popup['x']+popup['width']/2)/client['size'][0],
+                         (popup['y']+popup['height']/2)/client['size'][1])
+            wait(lambda: len(events(log, 'popup-choice')) > chosen, 'Repositioned menu did not receive the click')
+            assert_source(record, original)
+            shell('dismiss')
+        print('PASS an edge menu fits inside Manual and Always previews and its visible item receives the click', flush=True)
     assert not command('list')['windows']
 
 

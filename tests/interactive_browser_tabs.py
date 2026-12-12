@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Real tabbed Chromium/Brave navigation in a disposable compositor only."""
+"""Real Chromium/Brave tab navigation and native menus in a disposable compositor."""
 import argparse
 import json
 import os
@@ -10,12 +10,13 @@ import tempfile
 import time
 
 from desktop_test import desktop_test
-from floating_previews import drain, park, seed
+from always_interactive import focused_previews, scene_ready
+from floating_previews import drain, park, ready, seed
 from interactive_apps import page_state, spawn
 from interactive_bridge import spawn_fixture
 from interactive_fullscreen import GeometryProbe, original, require_isolated
 from interactive_handoff import Events, monitor_records, source_point
-from interactive_previews import active, assert_source, interaction, start, stopped
+from interactive_previews import active, assert_source, interaction, source_click, start, stopped
 from live import command, configure, h, shell, wait
 from bridge import BridgeManager
 from native_session import NativeSession
@@ -59,7 +60,9 @@ def write_pages(directory, title):
     page = directory/'initial.html'
     page.write_text('''<!doctype html><meta charset="utf-8"><style>
 body{margin:0;background:#2053d8;color:white;font:24px sans-serif}a{display:inline-block;width:240px;height:80px;margin:30px;padding:20px;background:white;color:black}
-</style><h1>Normal browser tabs</h1><a id="blank" target="_blank" href="target.html">Target blank</a><a id="middle" href="target.html">Middle-click tab</a><script>
+#edge{position:fixed;right:0;bottom:0;width:64px;height:64px;margin:0;padding:0}
+</style><h1>Normal browser tabs</h1><a id="blank" target="_blank" href="target.html">Target blank</a><a id="middle" href="target.html">Middle-click tab</a>
+<a id="edge" href="target.html">Menu</a><script>
 const title='''+json.dumps(title)+''';function publish(){const b=document.querySelector('#blank').getBoundingClientRect(),m=document.querySelector('#middle').getBoundingClientRect();
 document.title=title+'|'+encodeURIComponent(JSON.stringify({width:innerWidth,height:innerHeight,blank:[b.x+b.width/2,b.y+b.height/2],middle:[m.x+m.width/2,m.y+m.height/2]}));}
 addEventListener('resize',publish);setInterval(publish,250);publish();</script>''')
@@ -77,9 +80,81 @@ def initial(address, title):
     return page_state(address, title)
 
 
+def viewport(address, title):
+    """Find the page in the actual browser chrome, including one-sided sidebars."""
+    state = initial(address, title)
+    if not state:
+        return None
+    client = h.client(address)
+    width, height = client['size']
+    raw = subprocess.check_output(['grim', '-s', '1', '-t', 'ppm', '-g',
+                                   '%d,%d %dx%d' % (*client['at'], width, height), '-'], timeout=5)
+    pixels = raw.split(b'\n', 3)[3]
+    color = bytes((0x20, 0x53, 0xd8))  # The test page has a solid blue background.
+    left, top, right, bottom = width, height, -1, -1
+    for y in range(height):
+        row = pixels[3*width*y:3*width*(y+1)]
+        if row.count(color) > width/5:
+            left = min(left, row.find(color)//3)
+            right = max(right, row.rfind(color)//3)
+            top = min(top, y)
+            bottom = y
+    if abs(right-left+1-state['width']) <= 1 and abs(bottom-top+1-state['height']) <= 1:
+        return left, top, state['width'], state['height']
+    return None
+
+
 def close_tab(session, address, title):
     session.keys('-M', 'ctrl', '-k', 'w', '-m', 'ctrl')
     wait(lambda: initial(address, title), 'Closing the new tab did not return to the original local page')
+
+
+def hover_tab_shortcut(session, record, title, before, witness, observer):
+    session.move(60, 120)
+    configure('floatingPreviewInteraction', 'always')
+    configure('floatingPreviewKeyboardFocus', 'hover')
+    wait(lambda: scene_ready((record, witness)), 'Hover-focused browser input did not register', timeout=150)
+    assert not focused_previews(session), 'The parked browser acquired focus before pointer entry'
+    rect = ready(session, record)['imageRect']
+    session.move(rect['x'] + rect['width']/2, rect['y'] + rect['height']/2)
+    wait(lambda: focused_previews(session) == [record['id']], 'Hover did not give the browser keyboard focus')
+    session.keys('-M', 'ctrl', '-k', 't', '-m', 'ctrl')
+    wait(lambda: 'new tab' in h.client(record['address'])['title'].lower(), 'Ctrl+T without a click did not open a real browser tab')
+    assert_source(record, before)
+    monitor_records(witness)
+    observer.check()
+    close_tab(session, record['address'], title)
+    assert_source(record, before)
+    session.move(60, 120)
+    configure('floatingPreviewKeyboardFocus', 'click')
+    configure('floatingPreviewInteraction', 'on')
+
+
+def edge_context_menu(session, record, title, before, witness, observer, page_rect):
+    address = record['address']
+    client = h.client(address)
+    assert not client['xwayland'], 'The native browser menu requires a Wayland source'
+    width, height = client['size']
+    def frames():
+        return int(h.call('repl', 'return hl.plugin.window_stash_preview.status().popupFrames'))
+    previous = frames()
+    # Only 24 page pixels remain to the right and below the anchor. A normal
+    # browser link menu is larger on both axes. The local page has no JS menu.
+    left, top, page_width, page_height = page_rect
+    source_click(session, record, (left+page_width-24)/width, (top+page_height-24)/height, button=273)
+    wait(lambda: frames() > previous, 'The browser edge menu produced no native popup frames')
+    private(record, before, witness, observer)
+    assert not session.menu()['opened'], 'Right click opened the stash menu instead of the browser menu'
+    # Home selects the first link action ("Open link in new tab") independent
+    # of translated labels. The browser usually leaves that tab in the background.
+    session.keys('-k', 'Home', '-k', 'Return')
+    time.sleep(.25)
+    if title+' target' not in h.client(address)['title']:
+        session.keys('-M', 'ctrl', '-k', 'Tab', '-m', 'ctrl')
+    wait(lambda: title+' target' in h.client(address)['title'], 'The native link-menu action did not open the local target')
+    private(record, before, witness, observer)
+    close_tab(session, address, title)
+    private(record, before, witness, observer)
 
 
 def browser(session, directory, executable, witness, observer):
@@ -94,8 +169,7 @@ def browser(session, directory, executable, witness, observer):
     h.dispatch('window.move', window='address:'+address, x=session.monitor['x']+200, y=session.monitor['y']+100, relative=False)
     wait(lambda: h.client(address)['at'] == [session.monitor['x']+200, session.monitor['y']+100],
          'The owned browser did not settle inside the independent test output')
-    wait(lambda: (value := initial(address, title)) and value['width'] == h.client(address)['size'][0],
-         'Normal browser did not resize its original tab')
+    page_rect = wait(lambda: viewport(address, title), 'Local page pixels did not match the reported browser viewport')
     # Chrome positions this control independently of the page. Read its actual
     # pixels before parking, then forward a real pointer click to the same place.
     plus = plus_button(address)
@@ -104,8 +178,12 @@ def browser(session, directory, executable, witness, observer):
     before = original(record)
     control, _ = session.spawn(app='org.windowstash.BrowserTabsControl')
     h.dispatch('focus', window='address:'+control)
+    hover_tab_shortcut(session, record, title, before, witness, observer)
+    print('PASS '+executable+' Ctrl+T on hover opens a real browser tab without a click and keeps the source stashed', flush=True)
     start(session, record)
     with GeometryProbe(session, record):
+        edge_context_menu(session, record, title, before, witness, observer, page_rect)
+        print('PASS '+executable+' native bottom-right link menu opens its local target through the miniature and retains the source', flush=True)
         source_point(session, record, *plus)
         wait(lambda: 'new tab' in h.client(address)['title'].lower(), 'Mouse plus did not open a genuine browser tab')
         private(record, before, witness, observer)
@@ -131,8 +209,7 @@ def browser(session, directory, executable, witness, observer):
 
         for name, button in (('blank', 272), ('middle', 274)):
             state = wait(lambda: initial(address, title), 'The original tab was not available for local link input')
-            inset_x = max(0, (before[2][0]-state['width'])/2)
-            inset_y = max(0, before[2][1]-state['height'])
+            inset_x, inset_y = page_rect[:2]
             x, y = state[name]
             if button == 272:
                 source_point(session, record, inset_x+x, inset_y+y)
@@ -162,11 +239,10 @@ def browser(session, directory, executable, witness, observer):
 
 def source_middle(session, record, x, y):
     size = h.client(record['address'])['size']
-    from interactive_previews import source_click
     source_click(session, record, x/size[0], y/size[1], button=274)
 
 
-@desktop_test('Isolated normal-browser tab activation regression')
+@desktop_test('Isolated normal-browser edge menu and tab activation')
 def main(apps):
     require_isolated()
     PreviewBridge(h).ensure()

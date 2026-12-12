@@ -213,7 +213,8 @@ also ends the session. In Always, click to interact again. With **Follow pointer
 leaving and re-entering the preview also resumes keyboard input.
 Super+left drag moves the miniature and Super+right drag resizes it, including
 with resize handles hidden. Unmodified content drags stay available to the app.
-Modal dialogs, overflowing popups and external activation/window-management requests
+Wayland app menus can flip or slide to fit inside the preview. Menus that still
+cannot fit, modal dialogs and external activation/window-management requests
 restore the full window. Pointer-locked apps and
 input-method popup positioning require restoration. Interaction respects
 `no_screen_share`; keyboard input also respects `no_focus`.
