@@ -352,7 +352,7 @@ Item {
     if(shortcutControlHit(x,y) || (closeButton.visible && Geometry.contains(globalRectOf(closeButton),x,y))) return ""
     for(var i=0;i<resizeRepeater.count;i++) {
       var handle=resizeRepeater.itemAt(i)
-      if(handle && handle.enabled && Geometry.contains(globalRectOf(handle),x,y)) return handle.corner
+      if(handle && handle.enabled && Geometry.contains(globalRectOf(handle),x,y)) return corners[i]
     }
     return ""
   }

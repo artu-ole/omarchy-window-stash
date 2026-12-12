@@ -12,7 +12,7 @@ import uuid
 sys.dont_write_bytecode = True
 from interaction import lua_rectangle, monitor_contains, rectangle
 from preview import API, PreviewBridge, preview_records
-from stash import Stash, lua
+from stash import Stash, lua, workspace_key
 
 MAX_TARGETS = 128
 MAX_EXCLUDES = 16
@@ -123,8 +123,8 @@ class DragKeeper:
             if source and settings['scope'] == 'workspace':
                 record = saved.get(target['id'], {})
                 active = monitor.get('activeWorkspace', {})
-                if (not isinstance(record.get('origin'), dict) or type(active.get('id')) is not int
-                        or record['origin'].get('id') != active['id']):
+                active_key = workspace_key(active)
+                if active_key is None or workspace_key(record.get('origin')) != active_key:
                     source = None
             # A stale foreground card remains a blocker, never a portal to a
             # different preview behind it. Native code rechecks exact identity.

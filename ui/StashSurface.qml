@@ -23,7 +23,7 @@ PanelWindow {
   readonly property var liveMonitor:Hyprland.monitorFor(screen)
   // The native monitor object can retain an old workspace after hotplugging.
   // Prefer the controller's compositor snapshot once that output is known.
-  readonly property int activeWorkspaceId:monitor && monitor.activeWorkspace ? monitor.activeWorkspace.id : liveMonitor && liveMonitor.activeWorkspace ? liveMonitor.activeWorkspace.id : -1
+  readonly property var activeWorkspaceId:Model.workspaceKey(monitor && monitor.activeWorkspace ? monitor.activeWorkspace : liveMonitor && liveMonitor.activeWorkspace)
   onActiveWorkspaceIdChanged: { if (stash.previewInteractionRequest && stash.previewInteractionRequest.monitor===screen.name) stash.endPreviewInteraction("workspace-changed"); if (floatingDock) floatingDock.close(); if (floatingPreviews) floatingPreviews.closeExpansion(); if (windowPreview) windowPreview.dismiss(true); if (contextMenuOpen && stash.contextWorkspace!==activeWorkspaceId) stash.closeContext(); if (modelDelay) modelDelay.restart() }
   readonly property var config: stash.snapshot.settings
   readonly property string animations: config.animations || "full"
@@ -634,8 +634,8 @@ PanelWindow {
         visible:number.visible,rect:itemRect(number.numberField.field)})
     }
     return {screen:screen.name,workspaceId:activeWorkspaceId, width:width, height:height, eligible:windows.length,
-      workspaceState:{snapshot:monitor && monitor.activeWorkspace ? monitor.activeWorkspace.id : null,
-        live:liveMonitor && liveMonitor.activeWorkspace ? liveMonitor.activeWorkspace.id : null},
+      workspaceState:{snapshot:monitor && monitor.activeWorkspace ? Model.workspaceKey(monitor.activeWorkspace) : null,
+        live:liveMonitor && liveMonitor.activeWorkspace ? Model.workspaceKey(liveMonitor.activeWorkspace) : null},
       input:{regions:inputMask.regions.map(function(r) { return {x:r.x,y:r.y,width:r.width,height:r.height,radius:r.radius} }),
         bubbles:surface.bubbleRegions.map(function(r) { return {x:r.x,y:r.y,width:r.width,height:r.height,radius:r.radius} })},
       groups:groups.length, visible:visible, keyboardOpen:keyboardOpen,retainingPointerFocus:retainingPointerFocus,

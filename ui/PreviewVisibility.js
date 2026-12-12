@@ -19,5 +19,9 @@ function allowed(state, screenName, now) {
   if (Array.isArray(target.solitaryBlockedBy)) return target.solitaryBlockedBy.indexOf("WORKSPACE")<0
   // Omarchy 4's older compositor does not expose solitaryBlockedBy. A mapped
   // monitor with a real active workspace is the compatible readable fallback.
-  return !!target.activeWorkspace && Number(target.activeWorkspace.id)>0
+  var active=target.activeWorkspace
+  if (!active || active.type==="special" || !active.id && !active.address) return false
+  if (Number(active.id)>0) return true
+  var named=active.address || active.name
+  return typeof named==="string" && named.length>0 && named!=="special" && !named.startsWith("special:")
 }

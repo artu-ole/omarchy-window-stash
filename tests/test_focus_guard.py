@@ -82,6 +82,17 @@ closing(b);focused(c);assert(#timers==2);fire(timers[2])
 assert(clears==2 and g.cleared==2)
 ''')
 
+    def test_hex_lua_identity_and_named_workspace_focus_on_057(self):
+        self.run_lua('''
+local a,ra=create(1);local b,rb=create(2)
+a.stable_id=string.format("%x",ra.stable_id);b.stable_id=string.format("%x",rb.stable_id)
+monitor.active_workspace={addressable_name="work",name="Work"}
+a.workspace={addressable_name="special:window-stash",name="special:window-stash"}
+b.workspace=a.workspace
+assert(g.register(ra) and g.register(rb))
+closing(a);focused(b,4096);fire(timers[1]);assert(clears==1)
+''')
+
     def test_close_uses_the_actual_focused_output_instead_of_the_source_monitor(self):
         self.run_lua('''
 local a,ra=create(1);local b,rb=create(2)

@@ -49,6 +49,11 @@ class FakeHypr:
     def client(self, address):
         return next((c for c in self.clients if c["address"]==address),None)
 
+    def workspace(self, selector):
+        if selector.startswith("name:"):
+            return dict(address=selector[5:], type="normal", name=selector[5:])
+        return dict(id=-99 if selector == SPECIAL else int(selector), name=selector)
+
     def eval(self, code): self.commands.append(code)
 
     def dispatch_identity(self, dispatcher, record, **kw):
@@ -143,7 +148,7 @@ class FakeHypr:
         elif action=="window.move":
             if "workspace" in kw:
                 ws=kw["workspace"]
-                c["workspace"]=dict(id=-99 if ws==SPECIAL else int(ws),name=ws)
+                c["workspace"]=self.workspace(ws)
             elif "x" in kw: c["at"]=[kw["x"],kw["y"]]
         elif action=="window.float": c["floating"]=kw["action"]=="on"
         elif action=="window.resize": c["size"]=[kw["x"],kw["y"]]
@@ -153,7 +158,7 @@ class FakeHypr:
         elif action=="focus":
             if "window" in kw: self.active=kw["window"].removeprefix("address:")
             if "workspace" in kw:
-                self.monitors[0]["activeWorkspace"]=dict(id=int(kw["workspace"]),name=kw["workspace"])
+                self.monitors[0]["activeWorkspace"]=self.workspace(kw["workspace"])
 
 
 class FullscreenCleanupIPC:
@@ -573,6 +578,7 @@ print("PARK_OK")
         self.assertEqual(result.returncode,0,result.stderr)
         self.assertIn("PARK_OK",result.stdout)
         for setup, expected_events in (
+                ('original.stable_id="1"', 'float,move'),
                 ('original.size={x=640,y=400}', 'float,resize,move'),
                 ('original.workspace={name="special:window-stash"};original.floating=true;original.suspended=true', 'move')):
             unchanged = prelude+setup+'\n'+code+'''assert(table.concat(events,",")=="'''+expected_events+'''")
@@ -1043,6 +1049,17 @@ assert(neighbor.size.x==1256 and neighbor.size.y==750)
         self.assertEqual(self.stash.restore_last()["action"],"noop")
         self.settings(scope="global")
         self.assertEqual(self.stash.restore_last()["id"],second)
+
+    def test_idless_named_workspace_retains_scope_and_original_address(self):
+        self.settings(scope="workspace")
+        origin = dict(address="coding", type="normal", name="Editor")
+        self.hypr.clients[0]["workspace"] = origin
+        self.hypr.workspaces = [dict(address=SPECIAL, type="special", name=SPECIAL, monitor="eDP-2"),
+                                dict(origin, monitor="eDP-2")]
+        ident = self.stash.minimize()["id"]
+        self.assertEqual(self.stash.restore_last(workspace="name:other")["action"], "noop")
+        self.assertEqual(self.stash.restore_last(workspace="name:coding")["id"], ident)
+        self.assertEqual(self.hypr.clients[0]["workspace"]["address"], "coding")
 
     def test_fifo_uses_stash_order_and_preserves_lifo(self):
         self.hypr.clients.extend([client("0x2"),client("0x3")])

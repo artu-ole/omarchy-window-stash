@@ -105,8 +105,17 @@ function gradientLine(width, height, angle) {
     x2:width/2+dx*extent, y2:height/2+dy*extent}
 }
 
+function workspaceKey(workspace) {
+  if (!workspace) return -1
+  if (typeof workspace.id === "number" && workspace.id > 0) return workspace.id
+  var address = workspace.address || workspace.name
+  if (typeof address === "string" && address && workspace.type !== "special" && !address.startsWith("special:"))
+    return "name:" + address
+  return typeof workspace.id === "number" ? workspace.id : -1
+}
+
 function visibleWindows(windows, workspace, scope) {
-  return windows.filter(function(w) { return scope === "global" || Number(w.origin.id) === Number(workspace) })
+  return windows.filter(function(w) { return scope === "global" || workspaceKey(w.origin) === workspace })
     .sort(function(a, b) { return b.order - a.order })
 }
 

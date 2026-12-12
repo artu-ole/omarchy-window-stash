@@ -27,7 +27,7 @@ Item {
   property string lastError: ""
   property string dialogKind: ""
   property string dialogScreen: ""
-  property int dialogWorkspace: 1
+  property var dialogWorkspace: 1
   property var dialogWindows: []
   property string dialogQuery: ""
   property var dialogGroup: null
@@ -104,7 +104,7 @@ Item {
   onCaptureClockChanged:validatePreviewInteraction()
   onSnapshotChanged: {validatePreviewInteraction();prunePreviewGeometry()}
   property string contextScreen:""
-  property int contextWorkspace:1
+  property var contextWorkspace:1
   property point contextPoint:Qt.point(0,0)
   property var contextGroup:null
   property var contextIds:[]
@@ -776,7 +776,7 @@ Item {
     var surface=surfaces.find(function(s) { return s.screen.name===name })
     if (surface && surface.activeWorkspaceId!==-1) return surface.activeWorkspaceId
     var monitor=screenMonitor(name)
-    return monitor ? monitor.activeWorkspace.id : 1
+    return monitor ? Model.workspaceKey(monitor.activeWorkspace) : 1
   }
   function openContext(group,name,point) {
     var m=screenMonitor(name)

@@ -8,13 +8,15 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 binding = next(line for line in (ROOT/'ui/StashSurface.qml').read_text().splitlines()
-               if line.strip().startswith('readonly property int activeWorkspaceId:'))
+               if line.strip().startswith('readonly property var activeWorkspaceId:'))
 with tempfile.TemporaryDirectory(prefix='stash-workspace-state-') as directory:
     folder = Path(directory)
     for name in ('runtime', 'config', 'cache'):
         (folder/name).mkdir(mode=0o700)
+    (folder/'Model.js').symlink_to(ROOT/'ui/Model.js')
     (folder/'shell.qml').write_text('''import QtQuick
 import Quickshell
+import "Model.js" as Model
 ShellRoot {
   id:root
   property var monitor:null
@@ -48,6 +50,9 @@ ShellRoot {
           root.monitor={activeWorkspace:{id:-27}}
         } else if(root.phase===6) {
           root.check(-27,"Named workspace identities must remain valid")
+          root.monitor={activeWorkspace:{address:"coding",name:"Code",type:"normal"}}
+        } else if(root.phase===7) {
+          root.check("name:coding","ID-less workspaces use the stable address, independent of display name")
           console.log("WORKSPACE_STATE_QT_PASS");Qt.quit()
         }
         root.phase++

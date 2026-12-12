@@ -78,10 +78,10 @@ def window_identity_guard(record):
     """Resolve an exact toplevel before tagging or any other mutation."""
     checks = ["w", "w.pid == " + lua(record["pid"])]
     if record.get("stableId"):
-        # clients JSON serializes stableId as hexadecimal; Lua exposes an integer.
+        # Lua exposed an integer through 0.56; 0.57 returns the IPC hex string.
         stable = record["stableId"]
         stable = int(stable, 16) if isinstance(stable, str) else stable
-        checks.append("w.stable_id == " + lua(stable))
+        checks.append("(w.stable_id == " + lua(stable) + " or w.stable_id == " + lua(format(stable, "x")) + ")")
     return ("local w = hl.get_window(" + lua("address:" + record["address"]) + ")\n"
             + "if not (" + " and ".join(checks) + ") then error('Stashed window identity changed') end\n")
 
@@ -225,8 +225,27 @@ def preview_geometry_owner(ident):
     return uuid.uuid5(uuid.NAMESPACE_URL, PLUGIN + ':preview-aspect:' + ident).hex
 
 
+def workspace_key(workspace):
+    """Hyprland 0.57 gives named workspaces an address rather than a numeric ID."""
+    if not isinstance(workspace, dict):
+        return None
+    ident = workspace.get("id")
+    if type(ident) is int and ident > 0:
+        return ident
+    name = workspace.get("address") or workspace.get("name")
+    if isinstance(name, str) and name and workspace.get("type") != "special" and not name.startswith("special:"):
+        return "name:"+name
+    return ident if type(ident) is int else None
+
+
+def workspace_argument(value):
+    if value.startswith("name:") and value[5:]:
+        return value
+    return int(value)
+
+
 def eligible(records, workspace, scope):
-    return sorted((r for r in records if scope == "global" or r["origin"]["id"] == workspace),
+    return sorted((r for r in records if scope == "global" or workspace_key(r["origin"]) == workspace),
                   key=lambda r: r["order"], reverse=True)
 
 
@@ -754,7 +773,7 @@ class Stash:
         m = m or next((m for m in monitors if m.get("focused")), None)
         if not m:
             raise RuntimeError("No available monitor")
-        return m, workspace or m["activeWorkspace"]["id"]
+        return m, workspace if workspace is not None else workspace_key(m["activeWorkspace"])
 
     def minimize(self, address=None):
         clients, monitors, _ = self.snapshot()
@@ -773,7 +792,7 @@ class Stash:
         record = dict(id=ident, tag=PREFIX+ident, address=active["address"], pid=active["pid"],
                       stableId=active.get("stableId"), title=active["title"], app=active["class"],
                       origin=active["workspace"].copy(), monitor=monitor_identity(monitor),
-                      monitorName=monitor["name"], slot=((active["workspace"]["id"] - 1) % 10) + 1,
+                      monitorName=monitor["name"], slot=((active["workspace"].get("id", 1) - 1) % 10) + 1,
                       floating=active["floating"], pinned=active.get("pinned", False),
                       fullscreen=active.get("fullscreen", 0), fullscreenClient=active.get("fullscreenClient", 0),
                       size=active["size"], relativePosition=[active["at"][0]-monitor["x"], active["at"][1]-monitor["y"]],
@@ -814,7 +833,7 @@ class Stash:
 
     @staticmethod
     def workspace_selector(workspace):
-        return str(workspace["id"]) if workspace["id"] > 0 else "name:"+workspace["name"]
+        return str(workspace_key(workspace))
 
     def destination(self, record, to, monitor_name=None, workspace=None):
         current, current_ws = self.invoke_context(monitor_name, workspace)
@@ -832,12 +851,14 @@ class Stash:
             origin_monitor = next((m for m in monitors if m["name"] == origin_name), None) if origin_name else None
         workspaces = self.hypr.read("workspaces")
         if origin_monitor:
-            existing = next((w for w in workspaces if w["id"] == record["origin"]["id"]), None)
+            existing = next((w for w in workspaces if workspace_key(w) == workspace_key(record["origin"])), None)
             if existing:
                 owner = next((m for m in monitors if m["name"] == existing["monitor"]), origin_monitor)
                 return self.workspace_selector(existing), owner
             return self.workspace_selector(record["origin"]), origin_monitor
         # Current fixed-bank setup: carry the absent screen's local slot home.
+        if not isinstance(current_ws, int):
+            return current_ws, current
         bank = ((current_ws - 1) // 10) * 10
         # Honor the user's existing fixed-bank configuration, including when
         # the laptop is temporarily showing a disconnected screen's guest ID.
@@ -1192,7 +1213,7 @@ end''' % (lua("address:"+address), lua(destination), lua(column_width), lua(widt
 
     def rebase(self, old, new):
         for record in self.state["windows"]:
-            if record["origin"]["id"] == old:
+            if record["origin"].get("id") == old:
                 record["origin"] = dict(id=new, name=str(new))
                 record["slot"] = (new - 1) % 10 + 1
         self.save()
@@ -1210,7 +1231,7 @@ def main(argv=None):
         if action in ("restore", "activate"): p.add_argument("id")
         p.add_argument("--to", choices=("current","original"))
         p.add_argument("--monitor")
-        p.add_argument("--workspace", type=int)
+        p.add_argument("--workspace", type=workspace_argument)
         if action in ('restore-last', 'restore-oldest'):
             p.add_argument('--stage', action='store_true', help='Unfold a folded preview before restoring its window')
             p.add_argument('--shortcut', action='store_true', help=argparse.SUPPRESS)
@@ -1218,7 +1239,7 @@ def main(argv=None):
         p = sub.add_parser(action, help="Normally close owned stashed windows")
         if action == "close": p.add_argument("ids", nargs="+")
         p.add_argument("--monitor")
-        p.add_argument("--workspace", type=int)
+        p.add_argument("--workspace", type=workspace_argument)
     for action in ("list", "status"):
         sub.add_parser(action)
     sub.add_parser("recover-focused", help=argparse.SUPPRESS)

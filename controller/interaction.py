@@ -13,7 +13,7 @@ import uuid
 
 sys.dont_write_bytecode = True
 from preview import API, PreviewBridge, PreviewStopped, preview_records
-from stash import Stash, lua
+from stash import Stash, lua, workspace_key
 import shortcuts
 
 MAX_REQUEST = 8192
@@ -249,8 +249,8 @@ class InteractionKeeper:
         if settings['scope'] == 'workspace':
             origin = next((record.get('origin') for record in saved if record.get('id') == target['id']), None)
             active = monitors[0].get('activeWorkspace')
-            if (not isinstance(origin, dict) or not isinstance(active, dict) or type(active.get('id')) is not int
-                    or origin.get('id') != active['id']):
+            active_key = workspace_key(active)
+            if active_key is None or workspace_key(origin) != active_key:
                 return None
         if not all(monitor_contains(monitors[0], rect) for rect in [target['rect'], *target['excludeRects']]):
             return None
