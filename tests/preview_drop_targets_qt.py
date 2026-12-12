@@ -60,6 +60,7 @@ ShellRoot {
   function check(value,message) {if(!value) throw new Error(message)}
   function process() {return drops.children.find(function(item) {return item.objectName==="preview-drop-targets-worker"})}
   function enable(value) {fake.snapshot={settings:{presentation:"previews",floatingPreviewInteraction:value ? "on" : "off"}}}
+  function setting(key,value) {fake.snapshot={settings:Object.assign({},fake.snapshot.settings,{[key]:value})}}
   Timer {
     interval:30;repeat:true;running:true
     onTriggered: {
@@ -114,6 +115,16 @@ ShellRoot {
         } else if(root.phase===6 && root.ticks>=4) {
           check(process().starts===4,"Visible capture did not restore the drop registry")
           fake.snapshot={settings:{presentation:"previews",floatingPreviewInteraction:"always"}}
+          var writes=process().writes.length
+          setting("floatingPreviewKeyboardFocus","hover")
+          check(process().writes.length===writes,"Pointer-only input renewed an inapplicable focus policy")
+          setting("floatingPreviewKeyboard","click")
+          check(process().writes.length===writes+1 && JSON.stringify(process().writes[writes])===drops.requestStamp,
+            "Enabling follow-pointer focus did not immediately renew the existing scene request")
+          setting("dockOpacity",50)
+          check(process().writes.length===writes+1,"An unrelated setting renewed the focus policy")
+          setting("floatingPreviewKeyboardFocus","click")
+          check(process().writes.length===writes+2,"Leaving follow-pointer focus did not immediately renew")
           var owner="a".repeat(32)
           drops.message({state:"ready",sceneOwner:owner,activeId:"",hoverId:"first",alwaysRevision:1})
           check(drops.hoverId==="first" && drops.activeId==="","Hover stole active focus")

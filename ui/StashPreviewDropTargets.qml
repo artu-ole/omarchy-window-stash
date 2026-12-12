@@ -18,6 +18,9 @@ Item {
   property var status:({state:"idle"})
   property string error:""
   readonly property bool always:wanted && stash.snapshot.settings.floatingPreviewInteraction==="always"
+  readonly property bool followPointer:always && stash.snapshot.settings.floatingPreviewKeyboard==="click"
+    && stash.snapshot.settings.floatingPreviewKeyboardFocus==="hover"
+  onFollowPointerChanged:send()
   property string sceneOwner:""
   property string activeId:""
   property string hoverId:""
