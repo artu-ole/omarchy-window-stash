@@ -39,7 +39,7 @@ DEFAULTS = dict(presentation="floating", scope="global", restoreDestination="cur
                 floatingPreviewSizing="free", floatingPreviewScale="100", floatingPreviewUpdate="hover", floatingPreviewResizeRate="realtime",
                 floatingPreviewTitles="hidden", floatingPreviewFrame="hidden", floatingPreviewLock="unlocked",floatingPreviewOverlap="prevent",
                 floatingPreviewMonitor="focused",
-                floatingPreviewInteraction="off", floatingPreviewActivation="explicit", floatingPreviewKeyboard="mouse", floatingPreviewKeyboardFocus="click",
+                floatingPreviewInteraction="off", floatingPreviewActivation="explicit", floatingPreviewKeyboard="mouse", floatingPreviewKeyboardFocus="click", floatingPreviewFocusBadge="off",
                 floatingPreviewInteractionFps="monitor", floatingPreviewControls="hover", floatingPreviewFullscreen="preview", floatingPreviewInteractionResize="off")
 DEFAULTS.update(shortcuts.DEFAULT_SHORTCUTS)
 DEFAULTS.update(LOCAL_SHORTCUT_DEFAULTS)
@@ -60,7 +60,7 @@ CHOICES = dict(presentation=("dock", "bubbles", "floating", "previews"), scope=(
                floatingPreviewFrame=("shown", "hidden"), floatingPreviewLock=("locked", "unlocked"), floatingPreviewOverlap=("prevent", "allow"),
                floatingPreviewMonitor=("focused", "all"),
                floatingPreviewInteraction=("off", "on", "always"), floatingPreviewActivation=("explicit", "ignore", "click"),
-               floatingPreviewKeyboard=("mouse", "click"), floatingPreviewKeyboardFocus=("click", "hover"), floatingPreviewInteractionFps=("monitor", "30", "60", "uncapped"),
+               floatingPreviewKeyboard=("mouse", "click"), floatingPreviewKeyboardFocus=("click", "hover"), floatingPreviewFocusBadge=("off", "on"), floatingPreviewInteractionFps=("monitor", "30", "60", "uncapped"),
                floatingPreviewControls=("hover", "always"), floatingPreviewFullscreen=("preview", "desktop"), floatingPreviewInteractionResize=("off", "on"))
 
 

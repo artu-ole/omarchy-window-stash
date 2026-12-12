@@ -180,6 +180,11 @@ Item {
     }
     return null
   }
+  function foldCard(card) {
+    if(!card || card.retiring || card.held || card.resizing || !card.group) return
+    const key="folded-preview:"+(card.expandedTile ? expandedKey : card.group.key)
+    if(stash.foldPreviewWindows(card.group.windows,screenName,card.visualRectOf(card),key)) closeExpansion()
+  }
   function updateNativeInteractions() {cardList().concat(tileList()).forEach(function(card) {if(card.interactionBusy) card.syncNativeInteraction()})}
   function shortcutAvailable() {return active && visible && captureAllowed && !blocked && ["on","always"].indexOf(config.floatingPreviewInteraction)>=0}
   function shortcutFrontAt(x,y) {
@@ -354,7 +359,9 @@ Item {
     var next=[]
     if(active && captureAllowed && !blocked) {
       cardList().forEach(function(card) {
-        if(card.visible && !card.retiring) {next.push(card.inputRegion);if(card.controlsOutside) next.push(card.managementRegion)}
+        if(!card.visible || card.retiring) return
+        if(!card.clickThrough) next.push(card.inputRegion)
+        if(card.controlsOutside || card.clickThrough) next.push(card.managementRegion)
       })
       if(expanded) tileList().forEach(function(tile) {
         if(tile.inViewport) {next.push(tile.clippedRegion);if(tile.controlsOutside) next.push(tile.managementRegion)}
@@ -433,7 +440,8 @@ Item {
     var state=card.sourceGeometryState
     if(state && state.zoomWidth) return
     if(card.deferCapture && !state) {
-      requestShape(card,card.openingAspect,"width",true)
+      if(card.openingZoom) stash.requestPreviewAspect(card.record.id,card.openingAspect || Geometry.aspect(card.record),"height",true,card.openingZoom)
+      else requestShape(card,card.openingAspect,"width",true)
       return
     }
     if(!card.imageReadyForShape()) return
@@ -475,16 +483,11 @@ Item {
     world.freeze(card.key,blocked || config.floatingPreviewLock==="locked" || card.interactionBusy || card.resizeResumePending)
     save(card);scheduleLayout()
   }
-  function resetShape(card) {
-    if(!card || !card.canResize || !card.record || card.expandedTile || card.interactionBusy || card.resizeResumePending) return
-    card.shapeAnchor={x:card.x,y:card.y,width:card.width,height:card.height,axis:"height",edge:"bottom",recordId:card.record.id,reset:true}
-    card.aspectOverride=0
-    save(card);requestShape(card,Geometry.aspect(card.record),"height",true);scheduleLayout()
-  }
-  function resetPreviewProportions(id) {
-    var card=cardList().find(function(item) {return item.visible && !item.retiring && item.displayRecord && item.displayRecord.id===id})
-    if(!card || !card.canResize) return false
-    resetShape(card);return true
+  function resetShape(card,aspect) {
+    if(!card || !card.canShortcutResize || !card.record || card.expandedTile || card.interactionBusy || card.resizeResumePending) return
+    card.shapeAnchor={x:card.x,y:card.y,width:card.width,height:card.height,axis:"height",edge:"bottom",recordId:card.record.id,reset:!aspect}
+    card.aspectOverride=aspect || 0
+    save(card);requestShape(card,aspect || Geometry.aspect(card.record),"height",true);scheduleLayout()
   }
   function clearExpandedGeometry() {expandedObservedSizes={};expandedPendingSizes={}}
   function closeExpansion() {cancelBodyShortcut();pendingInteractionId="";expandedKey="";clearExpandedGeometry();selectedIndex=0;keyboardSelection=false;strip.contentY=0;scheduleRegions()}
@@ -674,7 +677,9 @@ Item {
         }
         return target.aspectOverride || 0
       }
-      deferCapture: openingAspect>0 && !Geometry.sameAspect(record.size,[openingAspect,1])
+      readonly property int openingZoom:record && record.id!==preparedId && !record.previewResized && typeof stash.savedPreviewWidth==="function"
+        ? stash.savedPreviewWidth(record) : 0
+      deferCapture: (openingZoom>0 || (openingAspect>0 && !Geometry.sameAspect(record.size,[openingAspect,1])))
         && (!sourceGeometryState || sourceGeometryPending)
       // An unresponsive app may never acknowledge its resize. Keep the
       // passive preview available while geometryReady continues to guard input.
@@ -730,6 +735,7 @@ Item {
         previews.scheduleLayout()
       }
       onActivated:previews.activate(card)
+      onFoldRequested:previews.foldCard(card)
       onContextRequested:function(x,y) {previews.closeExpansion();previews.stash.openContext(group,previews.screenName,Qt.point(x,y))}
       onCloseRequested: {previews.closeExpansion();previews.stash.closeGroup(group,previews.screenName)}
       onScrolled:function(delta) {if(delta) previews.stepPage(delta<0 ? 1 : -1)}
@@ -787,6 +793,7 @@ Item {
         onSourceAspectObserved:function(recordId,width,height) {previews.observeExpandedSource(recordId,width,height)}
         onGeometryReleased:sourceGeometryDelay.restart()
         onActivated: {var id=modelData.id;previews.closeExpansion();previews.stash.restorePreviewWindow(id,previews.screenName)}
+        onFoldRequested:previews.foldCard(tile)
         onContextRequested:function(x,y) {previews.closeExpansion();previews.stash.openContext(group,previews.screenName,Qt.point(x,y))}
         onCloseRequested:previews.stash.closeWindows([modelData],previews.screenName)
         onScrolled:function(delta) {strip.contentY=Geometry.clamp(strip.contentY-delta/3,0,Math.max(0,strip.contentHeight-strip.height))}

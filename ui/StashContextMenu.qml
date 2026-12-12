@@ -25,17 +25,26 @@ Ui.BorderSurface {
   readonly property var fonts:Style.font
   readonly property real contentInset:metrics.sm
   readonly property real margin:Math.min(metrics.sm,area.width/2,area.height/2)
-  readonly property bool interactionAvailable:stash.snapshot.settings.presentation==="previews"
+  readonly property var previewCard:opened && !targetBusy && typeof host.contextPreview==="function" ? host.contextPreview(stash.contextGroup) : null
+  readonly property bool singlePreview:!!previewCard && targets.length===1
+  readonly property bool canShape:!!previewCard && !previewCard.interactionBusy && !previewCard.resizeResumePending
+    && stash.snapshot.settings.floatingPreviewSizing!=="preset" && stash.snapshot.settings.floatingPreviewLock!=="locked"
+  readonly property bool foldAvailable:stash.snapshot.settings.presentation==="previews"
+    && targets.length>0 && targets.every(w=>!w.previewFolded) && !targetBusy
+  readonly property bool interactionAvailable:!previewCard?.clickThrough && stash.snapshot.settings.presentation==="previews"
     && stash.snapshot.settings.floatingPreviewInteraction==="on" && targets.length===1 && targets[0].previewFolded!==true && !targetBusy
   readonly property bool unfoldAvailable:stash.snapshot.settings.presentation==="previews"
     && targets.length>0 && targets.every(function(window) {return window.previewFolded===true}) && !targetBusy
-  readonly property bool proportionsResetAvailable:!targetBusy && typeof host.canResetPreviewProportions==="function" && host.canResetPreviewProportions(stash.contextGroup)
+  readonly property bool proportionsResetAvailable:canShape && previewCard.aspectOverride>0
   property string page:"main"
   property var closeIds:[]
   readonly property bool inWorkspace:stash.snapshot.settings.scope==="workspace"
   readonly property var buttons:actionIds.map(action=>content.children.find(button=>button.objectName===action))
   readonly property var actionIds:page==="confirm" ? ["cancel","confirmCloseAll"]
+    : page==="aspect" ? ["back","wide","standard","square","portrait","cinema","laptop"]
     : (unfoldAvailable ? ["unfold-preview"] : []).concat(["here","original"]).concat(interactionAvailable ? ["interact"] : [])
+    .concat(foldAvailable ? ["fold-preview"] : []).concat(singlePreview ? ["click-through","reset-zoom"] : [])
+    .concat(canShape ? ["aspect"] : [])
     .concat(proportionsResetAvailable ? ["reset-preview-proportions"] : []).concat(["close","all","restoreAll","closeAll","settings"])
   property int currentIndex:0
   property int frames:0
@@ -64,6 +73,21 @@ Ui.BorderSurface {
   onHeightChanged:inputChanged()
   onOpenedChanged:if (opened) initialize()
   function showPage(name) {page=name;currentIndex=0;viewport.contentY=0;repairSelection()}
+  function applyToPreview(action) {
+    const card=previewCard,id=card?.displayRecord?.id
+    if(!id) return
+    stash.closeContext()
+    // The menu blocks gestures until it releases the card's input region.
+    Qt.callLater(function() {
+      if(card && !card.retiring && card.visible && card.displayRecord?.id===id) action(card)
+    })
+  }
+  function shape(aspect) {applyToPreview(card=>host.setPreviewAspect(card,aspect))}
+  function fold() {
+    const windows=targets,name=screenName,origin=previewCard?.visualRectOf(previewCard),key=stash.contextGroup.key
+    stash.closeContext()
+    stash.foldPreviewWindows(windows,name,origin,"folded-preview:"+key)
+  }
   function initialize() {
     page="main";closeIds=[]
     frames=0; currentIndex=0; viewport.contentY=0; openingRightClickPending=true
@@ -119,6 +143,7 @@ Ui.BorderSurface {
     else if (event.key===Qt.Key_Home) extreme(false)
     else if (event.key===Qt.Key_End) extreme(true)
     else if (event.key===Qt.Key_Return || event.key===Qt.Key_Enter || event.key===Qt.Key_Space) activate()
+    else if (event.key===Qt.Key_Escape && page!=="main") showPage("main")
     else if (event.key===Qt.Key_Escape) stash.closeContext()
     else { event.accepted=false; return }
     event.accepted=true
@@ -198,8 +223,25 @@ Ui.BorderSurface {
         onClicked:menu.stash.interactContext()
       }
       MenuAction {
+        objectName:"fold-preview";text:menu.targets.length>1 ? "Fold previews into icon" : "Fold into icon"
+        onClicked:menu.fold()
+      }
+      MenuAction {
+        objectName:"click-through";text:menu.previewCard?.clickThrough ? "Turn off click-through" : "Make click-through"
+        onClicked:menu.applyToPreview(card=>menu.stash.toggleClickThrough(card.displayRecord.id))
+      }
+      MenuAction {
+        objectName:"reset-zoom";text:"Reset content zoom ("+(menu.previewCard?.zoomPercent || 100)+"%)"
+        enabled:!!menu.previewCard && menu.previewCard.sourceWidth!==menu.previewCard.record?.size?.[0]
+        onClicked:menu.applyToPreview(card=>card.changeZoom(0))
+      }
+      MenuAction {
+        objectName:"aspect";text:"Aspect ratio…"
+        onClicked:menu.showPage("aspect")
+      }
+      MenuAction {
         objectName:"reset-preview-proportions";text:"Reset preview proportions"
-        onClicked:menu.stash.resetPreviewProportionsContext()
+        onClicked:menu.shape(0)
       }
       MenuAction {
         objectName:"close"
@@ -236,6 +278,13 @@ Ui.BorderSurface {
         objectName:"cancel";text:"Cancel"
         onClicked:menu.showPage("main")
       }
+      MenuAction {objectName:"back";text:"‹ Back";onClicked:menu.showPage("main")}
+      MenuAction {objectName:"wide";text:"16:9";onClicked:menu.shape(16/9)}
+      MenuAction {objectName:"standard";text:"4:3";onClicked:menu.shape(4/3)}
+      MenuAction {objectName:"square";text:"1:1";onClicked:menu.shape(1)}
+      MenuAction {objectName:"portrait";text:"9:16";onClicked:menu.shape(9/16)}
+      MenuAction {objectName:"cinema";text:"21:9";onClicked:menu.shape(21/9)}
+      MenuAction {objectName:"laptop";text:"16:10";onClicked:menu.shape(16/10)}
       MenuAction {
         objectName:"confirmCloseAll";text:"Close all";foreground:Commons.Color.urgent
         enabled:menu.closeIds.length>0 && !menu.allBusy

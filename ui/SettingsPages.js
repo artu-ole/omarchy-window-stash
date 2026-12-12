@@ -58,6 +58,7 @@ var groups = {
         {key: "floatingPreviewActivation", label: "Click on an inactive preview", values: ["explicit", "ignore", "click"], labels: ["Restore window", "Do nothing", "Start interacting"]},
         {key: "floatingPreviewKeyboard", label: "Application input", values: ["mouse", "click"], labels: ["Mouse only", "Mouse and keyboard"]},
         {key: "floatingPreviewKeyboardFocus", label: "Keyboard focus", values: ["click", "hover"], labels: ["On click", "Follow pointer"]},
+        {key: "floatingPreviewFocusBadge", label: "Keyboard badge", values: ["off", "on"], labels: ["Off", "On"]},
         {key: "floatingPreviewControls", label: "Window controls", values: ["hover", "always"], labels: ["On hover", "Always shown"]},
         {key: "floatingPreviewInteractionResize", label: "Show resize handles", values: ["off", "on"], labels: ["Off", "On"]},
         {key: "floatingPreviewFullscreen", label: "Fullscreen", values: ["preview", "desktop"], labels: ["Inside preview", "On desktop"]},

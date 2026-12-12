@@ -75,12 +75,20 @@ Item {
   readonly property bool sourceGeometryPending:!!sourceGeometryState && (sourceGeometryState.pending
     || (sourceGeometryState.ready && appliedGeometryEpoch!==sourceGeometryState.captureRevision))
   readonly property bool zoomPending:!!sourceGeometryState && !!sourceGeometryState.zoomWidth && (sourceGeometryPending || awaitingGeometryCapture)
+  readonly property real sourceWidth:resizeBufferedDelta?.width || (zoomPending && sourceGeometryState.zoomWidth)
+    || sourceGeometryState?.size?.[0] || record?.size?.[0] || 0
+  readonly property int zoomPercent:sourceWidth && record?.size?.[0] ? Math.round(100*record.size[0]/sourceWidth) : 100
   readonly property bool geometryReady:!resizing && ((!sourceGeometryState && !(displayRecord && displayRecord.previewResized) && customFrameMatches()) || (sourceGeometryState && sourceGeometryState.ready && appliedGeometryEpoch===sourceGeometryState.captureRevision
     && !awaitingGeometryCapture && frameMatchesGeometry()))
   readonly property string geometryReason:resizing ? "Finish resizing to interact" : !geometryReady
     ? sourceGeometryState ? sourceGeometryState.reason || "Waiting for a fresh preview frame…" : "Updating preview proportions…" : ""
   readonly property bool alwaysInteraction:config.floatingPreviewInteraction==="always" && !!group && group.windows.length===1
-  readonly property bool interactionEnabled:(config.floatingPreviewInteraction==="on" || config.floatingPreviewInteraction==="always") && typeof stash.beginPreviewInteraction==="function"
+  readonly property bool clickThrough:!expandedTile && group?.windows.length===1 && !!displayRecord && !!stash.clickThroughIds?.[displayRecord.id]
+  onClickThroughChanged: {
+    if(clickThrough) endNativeInteraction("click-through")
+    inputChanged()
+  }
+  readonly property bool interactionEnabled:!clickThrough && (config.floatingPreviewInteraction==="on" || config.floatingPreviewInteraction==="always") && typeof stash.beginPreviewInteraction==="function"
   readonly property bool lifecycleAvailable:typeof stash.lifecycleReady!=="boolean" || stash.lifecycleReady
   readonly property bool interactionOwned:typeof stash.endPreviewInteraction==="function" && !!stash.previewInteractionRequest
     && stash.previewInteractionRequest.monitor===screenName && stash.previewInteractionRequest.viewKey===(claimedInteractionKey || key)
@@ -103,7 +111,7 @@ Item {
     && (!interactionBusy || interactionActive)
   readonly property bool canMove:moveAvailable && !interactionBusy
   readonly property bool resizeAvailable:interactive && resizable && config.floatingPreviewSizing!=="preset" && config.floatingPreviewLock!=="locked" && !retiring
-  readonly property bool canResize:resizeAvailable && (!alwaysInteraction || resizeDuringInteraction) && (!interactionBusy || (resizeDuringInteraction
+  readonly property bool canResize:!clickThrough && resizeAvailable && (!alwaysInteraction || resizeDuringInteraction) && (!interactionBusy || (resizeDuringInteraction
     && ((interactionActive && stash.previewInteractiveResizeReady===true) || (resizeResumePending && interactionOwned))))
   readonly property bool canShortcutResize:resizeAvailable && (!interactionBusy
     || ((interactionActive && stash.previewInteractiveResizeReady===true) || (resizeResumePending && interactionOwned)))
@@ -124,6 +132,7 @@ Item {
   signal activated()
   signal contextRequested(real x,real y)
   signal closeRequested()
+  signal foldRequested()
   signal scrolled(real delta)
   signal sourceAspectObserved(string recordId,real width,real height)
   signal geometryReleased()
@@ -149,7 +158,10 @@ Item {
   onScaleChanged:invalidateInteractionGeometry()
   onParentChanged:invalidateInteractionGeometry()
   onHeldChanged:if(!held) geometryReleased()
-  onResizingChanged:if(!resizing) geometryReleased()
+  onResizingChanged: {
+    if(resizing) zoomFeedback.stop()
+    else {sizeFeedback.restart();geometryReleased()}
+  }
   onMovingChanged:if(!moving) geometryReleased()
   onRetiringChanged: {if(retiring) endNativeInteraction("retiring");presence=retiring && !interactionBusy ? 0 : 1;syncGeometryVisibility()}
   onInteractiveChanged:if (!interactive) {cancelInteraction();endNativeInteraction("preview-disabled")}
@@ -236,21 +248,22 @@ Item {
     beginNativeInteraction()
   }
   function zoomContent(steps,x,y) {
+    if(!Geometry.contains(globalRectOf(thumbnail),x,y)) return false
+    return changeZoom(steps)
+  }
+  function changeZoom(steps) {
     if(!record || !visible || !captureAllowed || !interactive || retiring || !lifecycleAvailable || held || moving || resizing
-        || !Geometry.contains(globalRectOf(thumbnail),x,y)
         || record.previewFolded===true || (resizeResumePending && !resizeResume.zoom)
         || (interactionBusy && !interactionActive && !resizeResumePending)
         || (!zoomPending && (!thumbnail.hasContent || !thumbnail.eligible || sourceGeometryPending))) return false
     // Work in logical client pixels. Accumulate from the pending target so
     // fast wheel events aren't lost while the previous configure is in flight.
-    var state=sourceGeometryState
-    var sourceWidth=resizeBufferedDelta ? resizeBufferedDelta.width : zoomPending ? state.zoomWidth
-      : state && state.size ? state.size[0] : record.size && record.size[0]
-    if(!Number.isFinite(sourceWidth) || sourceWidth<=0) return false
+    if(!Number.isFinite(sourceWidth) || sourceWidth<=0 || !Number.isFinite(steps)) return false
     var ratio=dimensions.aspect
     var maximum=Math.min(8192,8192*ratio,Math.sqrt(16777216*ratio))
     var minimum=Math.min(maximum,Math.max(160,90*ratio))
-    var target=Geometry.clamp(sourceWidth*Math.pow(1.05,-steps),minimum,maximum)
+    var target=Geometry.clamp(steps===0 ? record.size[0] : sourceWidth*Math.pow(1.05,-steps),minimum,maximum)
+    sizeFeedback.stop();zoomFeedback.restart()
     if(target===sourceWidth) return true
     if(interactionActive && !resizeResumePending) {
       resizeResume={id:record.id,identity:shortcutIdentity(),key:key,policy:resizePolicy,epoch:stash.beginPreviewResize(),zoom:true}
@@ -358,7 +371,7 @@ Item {
       && !held && !moving && !resizing && !resizeResumePending && visibleForInteraction(interactionGeometryRevision) && thumbnail.hasContent && thumbnail.eligible
   }
   function dropSceneEntry() {
-    if(!visible || !captureAllowed || presence<=0) return null
+    if(clickThrough || !visible || !captureAllowed || presence<=0) return null
     var bounds=globalRectOf(card),image=nativeImageRect(),monitor=typeof stash.screenMonitor==="function" ? stash.screenMonitor(screenName) : null
     if(interactionClipRect && monitor) bounds=Interaction.intersection(bounds,{x:monitor.x+interactionClipRect.x,y:monitor.y+interactionClipRect.y,
       width:interactionClipRect.width,height:interactionClipRect.height})
@@ -379,8 +392,8 @@ Item {
     return value
   }
   function dropControlsBlocker() {
-    if(!visible || !captureAllowed || !controlsOutside) return null
-    var bounds=globalRectOf(coordinateRoot,interactionBar.placement)
+    if(!visible || !captureAllowed || !interactionBar.visible || !(controlsOutside || clickThrough)) return null
+    var bounds=globalRectOf(interactionBar)
     return Interaction.validRect(bounds) ? {monitor:screenName,viewKey:key+":controls",bounds:bounds,rect:bounds,excludeRects:[],eligible:false} : null
   }
   function shortcutHit(x,y) {
@@ -388,6 +401,7 @@ Item {
     return !nativeExcludeRects().some(function(rect) {return Geometry.contains(rect,x,y)})
   }
   function shortcutSurfaceHit(x,y) {
+    if(clickThrough) return false
     var bounds=globalRectOf(card)
     if(interactionClipRect) {
       var monitor=typeof stash.screenMonitor==="function" ? stash.screenMonitor(screenName) : null
@@ -507,6 +521,7 @@ Item {
     var edges=["left","right","top","bottom"]
     for(var j=0;j<edgeRepeater.count;j++) {var edge=edgeRepeater.itemAt(j);if(edge) handles.push({corner:edges[j],rect:rectOf(edge),visible:edge.opacity>0,enabled:edge.enabled})}
     return {key:key,z:z,recordId:displayRecord ? displayRecord.id : "",rect:rect,x:rect.x,y:rect.y,width:width,height:height,
+      clickThrough:clickThrough,zoomPercent:zoomPercent,feedback:readout.visible ? readoutText.text : "",keyboardBadge:keyboardBadge.visible,
       imageRect:rectOf(thumbnail),resizeRect:handles.length ? handles[3].rect : null,resizeRects:handles,
       titleVisible:titleVisible,frameVisible:frameVisible,hovered:hovered,held:held,moving:moving,resizing:resizing,aspectOverride:aspectOverride,geometryReady:geometryReady,geometryReason:geometryReason,
       groupCount:group ? group.windows.length : 0,visible:visible,presence:presence,image:thumbnail.details(),
@@ -561,6 +576,36 @@ Item {
     border.color:Commons.Color.accent
     border.width:Math.max(1,Math.min(2,Style.focusBorderWidth))
   }
+  Rectangle {
+    id:keyboardBadge
+    visible:card.config.floatingPreviewFocusBadge==="on" && card.config.floatingPreviewKeyboard==="click"
+      && (card.keyboardFocused || card.interactionActive) && card.width>=48 && card.height>=32
+    x:5;y:5;z:4;width:28;height:22;radius:4
+    color:card.popupColors.background;border.color:Commons.Color.accent
+    Text {
+      anchors.centerIn:parent;text:"⌨";color:card.popupColors.text
+      font.family:card.fonts.family;font.pixelSize:16
+    }
+  }
+  Timer {id:zoomFeedback;interval:850}
+  Timer {id:sizeFeedback;interval:650}
+  Rectangle {
+    id:readout
+    z:4
+    visible:(card.resizing || sizeFeedback.running || zoomFeedback.running) && card.height>=height+6
+    anchors.horizontalCenter:parent.horizontalCenter
+    anchors.bottom:parent.bottom;anchors.bottomMargin:5
+    width:Math.min(card.width,readoutText.implicitWidth+16);height:readoutText.implicitHeight+8;radius:4
+    color:card.popupColors.background;border.color:card.popupColors.border
+    Text {
+      id:readoutText
+      anchors.centerIn:parent
+      width:Math.max(1,parent.width-8);horizontalAlignment:Text.AlignHCenter
+      text:zoomFeedback.running ? card.zoomPercent+"%" : Math.round(card.width)+" × "+Math.round(card.height)
+      color:card.popupColors.text;font.family:card.fonts.family;font.pixelSize:card.fonts.caption
+      fontSizeMode:Text.HorizontalFit;minimumPixelSize:8;elide:Text.ElideRight
+    }
+  }
   Timer {id:sourceObservation;interval:0;onTriggered:card.observeSourceAspect()}
   Timer {id:interactionGeometry;interval:0;onTriggered:card.syncNativeInteraction()}
   Timer {id:sourceGeometryUpdate;interval:0;onTriggered:card.syncSourceGeometry()}
@@ -613,6 +658,7 @@ Item {
   }
   MouseArea {
     id:pointer
+    enabled:!card.clickThrough
     anchors.fill:parent
     acceptedButtons:Qt.LeftButton | Qt.MiddleButton | Qt.RightButton
     hoverEnabled:true
@@ -659,7 +705,7 @@ Item {
     id:closeButton
     objectName:"floating-preview-close"
     z:2
-    visible:card.titleVisible && size>0
+    visible:card.titleVisible && !card.clickThrough && size>0
     x:card.width-width-card.dimensions.inset-3;y:card.dimensions.inset+(card.dimensions.header-height)/2
     size:Math.max(0,Math.min(24,card.dimensions.header-4,card.width-4))
     fontSize:card.fonts.icon;iconText:"×";tooltipText:card.group && card.group.windows.length>1 ? "Close app windows" : "Close window"
@@ -674,10 +720,10 @@ Item {
   }
   Ui.BorderSurface {
     id:interactionBar
-    readonly property bool showsInteract:card.config.floatingPreviewInteraction==="on" || card.interactionBusy
+    readonly property bool showsInteract:(!card.clickThrough && card.config.floatingPreviewInteraction==="on") || card.interactionBusy
     readonly property int buttonCount:showsInteract ? 3 : 2
     readonly property real buttonSize:Math.max(10,Math.min(24,(card.width-4)/buttonCount,card.height-6))
-    readonly property bool hoverTarget:card.held || card.hovered || controlHover.hovered
+    readonly property bool hoverTarget:card.held || card.resizing || card.hovered || controlHover.hovered
     onHoverTargetChanged: {
       if(hoverTarget) controlGrace.stop()
       else if(card.alwaysInteraction) controlGrace.restart()
@@ -686,15 +732,15 @@ Item {
     HoverHandler {id:controlHover}
     // mapToItem() doesn't track movement. Recompute the detached toolbar's
     // position on the same geometry changes as the preview's input region.
-    readonly property var placement:card.alwaysInteraction || card.interactionBusy || card.resizeResumePending
+    readonly property var placement:card.clickThrough || card.alwaysInteraction || card.interactionBusy || card.resizeResumePending
       ? placementFor(card.interactionGeometryRevision) : null
     function placementFor(revision) {
       return Interaction.controlsPlacement(card.visualRectOf(card),card.managementArea,width,height)
     }
     parent:card.controlsOutside ? card.coordinateRoot : card
-    visible:card.visible && (card.interactionEnabled || card.interactionBusy || card.config.floatingPreviewActivation==="ignore") && !!card.displayRecord
+    visible:card.visible && (card.clickThrough || card.interactionEnabled || card.interactionBusy || card.config.floatingPreviewActivation==="ignore") && !!card.displayRecord
       && (card.group.windows.length===1 || card.interactionBusy)
-      && (hoverTarget || (card.alwaysInteraction && controlGrace.running) || card.config.floatingPreviewControls==="always" || card.interactionBusy || card.resizeResumePending)
+      && (card.clickThrough || hoverTarget || (card.alwaysInteraction && controlGrace.running) || card.config.floatingPreviewControls==="always" || card.interactionBusy || card.resizeResumePending)
     x:card.controlsOutside && placement ? placement.x : Math.max(0,card.width-width-3)
     y:card.controlsOutside && placement ? placement.y : Math.min(3,Math.max(0,card.height-height))
     width:buttonSize*buttonCount+4;height:buttonSize+4
@@ -729,12 +775,45 @@ Item {
       onActiveTranslationChanged:if(active && card.held)
         card.moveRequested(origin.x+activeTranslation.x,origin.y+activeTranslation.y)
     }
+    DragHandler {
+      target:null
+      acceptedButtons:Qt.RightButton
+      dragThreshold:4
+      enabled:card.canShortcutResize && !card.held
+      property string corner:""
+      onGrabChanged:function(transition,point) {
+        if(transition===PointerDevice.GrabExclusive) {
+          const press=card.mapFromItem(null,point.scenePressPosition.x,point.scenePressPosition.y)
+          const edge=(press.y<card.height/2 ? "top" : "bottom")+"-"+(press.x<card.width/2 ? "left" : "right")
+          if(!card.beginResizeGesture(edge,true,true)) return
+          corner=edge
+          card.updateResizeGesture(point.scenePosition.x-point.scenePressPosition.x,point.scenePosition.y-point.scenePressPosition.y,corner)
+        } else if(corner && (transition===PointerDevice.UngrabExclusive || transition===PointerDevice.CancelGrabExclusive)) {
+          corner=""
+          card.endResizeGesture()
+        }
+      }
+      onActiveTranslationChanged:if(active && corner) card.updateResizeGesture(activeTranslation.x,activeTranslation.y,corner)
+    }
     MouseArea {
-      anchors.fill:parent;acceptedButtons:Qt.AllButtons
+      anchors.fill:parent
+      z:2
+      acceptedButtons:Qt.MiddleButton | Qt.RightButton
+      onWheel:function(event) {
+        const steps=event.angleDelta.y/120 || event.pixelDelta.y/40
+        if(steps) card.changeZoom(steps)
+        event.accepted=true
+      }
+      onClicked:function(mouse) {
+        if(mouse.button===Qt.MiddleButton && !card.held && !card.resizing && !card.retiring) card.foldRequested()
+      }
+    }
+    MouseArea {
+      anchors.fill:parent
       // Keep button tooltips out of the way while the toolbar follows the pointer.
-      z:card.held ? 1 : 0
-      hoverEnabled:card.held
-      cursorShape:card.held ? Qt.ClosedHandCursor : Qt.ArrowCursor
+      z:card.held || card.resizing ? 1 : 0
+      hoverEnabled:card.held || card.resizing
+      cursorShape:card.held ? Qt.ClosedHandCursor : card.resizing ? Qt.SizeBDiagCursor : Qt.ArrowCursor
     }
     StashActionButton {
       id:interactButton

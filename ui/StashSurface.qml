@@ -152,14 +152,12 @@ PanelWindow {
   function handlePreviewZoom(steps,x,y) {
     return previewMode && !dialogOpen && !contextMenuOpen && floatingPreviews.handleZoom(steps,x,y)
   }
-  function canResetPreviewProportions(group) {
-    if(config.presentation!=="previews" || config.floatingPreviewSizing==="preset" || config.floatingPreviewLock==="locked"
-        || !group || !group.windows || !group.windows.length) return false
-    var card=floatingPreviews.cardForKey("preview:"+group.key)
-    return !!card && card.visible && !card.retiring && card.aspectOverride>0 && !!card.displayRecord
-      && card.displayRecord.id===group.windows[0].id && !card.interactionBusy && !card.resizeResumePending
+  function contextPreview(group) {
+    if(config.presentation!=="previews" || !group?.windows?.length) return null
+    const card=floatingPreviews.cardForKey("preview:"+group.key)
+    return card && card.visible && !card.retiring && card.displayRecord?.id===group.windows[0].id ? card : null
   }
-  function resetPreviewProportions(id) {return floatingPreviews.resetPreviewProportions(id)}
+  function setPreviewAspect(card,aspect) {floatingPreviews.resetShape(card,aspect)}
   readonly property bool contextMenuOpen:stash.contextOpen && stash.contextScreen===screen.name
   readonly property bool previewInteractionOwnsScreen:(!!stash.previewInteractionRequest && stash.previewInteractionRequest.monitor===screen.name) || (!!stash.previewInteractionPendingRequest && stash.previewInteractionPendingRequest.monitor===screen.name)
   readonly property bool keyboardOpen: dialogOpen || floatingDock.open || contextMenuOpen || (floatingPreviewsExpanded && config.floatingPreviewInteraction!=="always" && !previewInteractionOwnsScreen)
@@ -323,11 +321,6 @@ PanelWindow {
       staticPlacement.drafts={}
       floatingDock.pendingPosition=null;floatingDock.schedulePlacement(true)
       surface.bubbleDrafts={}
-      for(let i=0;i<bubbles.count;i++) bubbles.itemAt(i).unregisterBody()
-      for(let i=0;i<bubbles.count;i++) {
-        const icon=bubbles.itemAt(i)
-        icon.initialized=false;icon.registerBody();icon.initialized=true
-      }
     }
     function onResetConfirmationChanged() {
       if (!surface.dialogOpen || surface.renderDialogKind!=="settings") return
@@ -563,6 +556,7 @@ PanelWindow {
       && (modelData.key!=="floatingPreviewScale" || surface.config.floatingPreviewSizing==="preset")
       && (modelData.key!=="floatingPreviewResizeRate" || surface.config.floatingPreviewSizing!=="preset")
       && (modelData.key!=="floatingPreviewActivation" || surface.config.floatingPreviewInteraction!=="always")
+      && (modelData.key!=="floatingPreviewFocusBadge" || (surface.config.floatingPreviewInteraction!=="off" && surface.config.floatingPreviewKeyboard==="click"))
       && (modelData.key!=="floatingPreviewKeyboardFocus" || (surface.config.floatingPreviewInteraction==="always" && surface.config.floatingPreviewKeyboard==="click"))
       && (["floatingPreviewKeyboard","floatingPreviewInteractionFps","floatingPreviewControls","floatingPreviewFullscreen","floatingPreviewInteractionResize"].indexOf(modelData.key)<0 || surface.config.floatingPreviewInteraction!=="off")
     Layout.fillWidth:true; Layout.minimumWidth:0
@@ -1037,6 +1031,16 @@ PanelWindow {
       readonly property bool held:positionHeld
       property bool registered:false
       property bool initialized:false
+      Connections {
+        target:surface.stash
+        function onPositionsReset() {
+          bubbleIcon.unregisterBody()
+          bubbleIcon.initialized=false
+          // All old bodies must leave the collision map before we pack again.
+          Qt.callLater(bubbleIcon.placeAfterReset)
+        }
+      }
+      function placeAfterReset() {registerBody();initialized=true}
       function resizeBody() {
         if (!initialized || retiring || positionHeld || activeSize===surface.floatingIconSize) return
         var previous=[x,y]

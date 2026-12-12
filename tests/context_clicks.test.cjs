@@ -109,39 +109,39 @@ assert.equal(resets,1,'Explicit Escape recovery must reset native held state too
 assert.equal(state.surfaces[0].recoveryEnabled(),false)
 console.log('Pointer holds: press-before-dismiss ordering, prior focus only, multi-button release and explicit WindowShortcut Escape recovery passed')
 
-const canResetBody = surfaceSource.match(/function canResetPreviewProportions\(group\) \{([\s\S]*?)\n  \}/)
-const resetProportionsBody = service.match(/function resetPreviewProportionsContext\(\) \{([\s\S]*?)\n  \}/)
-const resetActionIds = source.match(/readonly property var actionIds:([\s\S]*?)\n  property int currentIndex/)
-assert.ok(canResetBody && resetProportionsBody && resetActionIds)
+const contextCardBody = surfaceSource.match(/function contextPreview\(group\) \{([\s\S]*?)\n  \}/)
+const applyBody = source.match(/function applyToPreview\(action\) \{([\s\S]*?)\n  \}/)
+const menuActions = source.match(/readonly property var actionIds:([\s\S]*?)\n  property int currentIndex/)
+const canShape = source.match(/readonly property bool canShape:([\s\S]*?)\n  readonly property bool foldAvailable/)
+assert.ok(contextCardBody && applyBody && menuActions && canShape)
 const geometryConfig={presentation:'previews',floatingPreviewSizing:'free',floatingPreviewLock:'unlocked'}
 const cover={visible:true,retiring:false,aspectOverride:2,displayRecord:{id:'first'},canResize:false}
 const group={key:'app:browser',windows:[{id:'first'},{id:'second'}]}
 const geometryScope=vm.createContext({config:geometryConfig,floatingPreviews:{cardForKey:key=>key==='preview:app:browser' ? cover : null}})
-const canReset=vm.runInContext('(function(group){'+canResetBody[1]+'})',geometryScope)
-assert.equal(canReset(group),true,'Opening the menu blocks gestures without hiding the reset action')
-cover.aspectOverride=0;assert.equal(canReset(group),false,'Natural triples have no reset action');cover.aspectOverride=2
-geometryConfig.floatingPreviewLock='locked';assert.equal(canReset(group),false);geometryConfig.floatingPreviewLock='unlocked'
-geometryConfig.floatingPreviewSizing='preset';assert.equal(canReset(group),false);geometryConfig.floatingPreviewSizing='free'
-cover.displayRecord={id:'second'};assert.equal(canReset(group),false,'A stale cover lead cannot reset another source');cover.displayRecord={id:'first'}
-assert.equal(canReset({key:'window:first',windows:[{id:'first'}]}),false,'An expanded tile cannot reset its grouped cover')
-const ids=vm.runInNewContext(resetActionIds[1],{page:'main',interactionAvailable:true,proportionsResetAvailable:true,unfoldAvailable:false})
-assert.ok(ids.indexOf('reset-preview-proportions')>=0 && ids.indexOf('reset-preview-proportions')<ids.indexOf('close'))
-const foldedIds=vm.runInNewContext(resetActionIds[1],{page:'main',interactionAvailable:false,proportionsResetAvailable:false,unfoldAvailable:true})
-assert.deepEqual(Array.from(vm.runInNewContext(resetActionIds[1],{page:'confirm'})),['cancel','confirmCloseAll'])
-assert.equal(foldedIds[0],'unfold-preview','A folded icon offers its preview before full restoration')
-assert.ok(foldedIds.includes('here') && foldedIds.includes('original') && !foldedIds.includes('interact'),'Explicit full restores remain available; folded sources cannot interact')
-let menuClosed=false,proportionsReset=0
+const contextCard=vm.runInContext('(function(group){'+contextCardBody[1]+'})',geometryScope)
+const shapeEnabled=()=>vm.runInNewContext(canShape[1],{previewCard:contextCard(group),stash:{snapshot:{settings:geometryConfig}}})
+assert.equal(shapeEnabled(),true,'Opening the menu blocks gestures without hiding aspect actions')
+geometryConfig.floatingPreviewLock='locked';assert.equal(shapeEnabled(),false);geometryConfig.floatingPreviewLock='unlocked'
+geometryConfig.floatingPreviewSizing='preset';assert.equal(shapeEnabled(),false);geometryConfig.floatingPreviewSizing='free'
+cover.displayRecord={id:'second'};assert.equal(contextCard(group),null,'A stale cover cannot reset another source');cover.displayRecord={id:'first'}
+assert.equal(contextCard({key:'window:first',windows:[{id:'first'}]}),null,'An expanded tile cannot reset its grouped cover')
+const actions=options=>Array.from(vm.runInNewContext(menuActions[1],options))
+const ids=actions({page:'main',interactionAvailable:true,proportionsResetAvailable:true,unfoldAvailable:false,foldAvailable:true,singlePreview:true,canShape:true})
+for (const name of ['reset-preview-proportions','aspect','fold-preview','click-through','reset-zoom'])
+  assert.ok(ids.includes(name) && ids.indexOf(name)<ids.indexOf('close'))
+const folded=actions({page:'main',interactionAvailable:false,proportionsResetAvailable:false,unfoldAvailable:true,foldAvailable:false,singlePreview:false,canShape:false})
+assert.equal(folded[0],'unfold-preview')
+assert.ok(folded.includes('here') && !folded.includes('click-through') && !folded.includes('fold-preview'))
+assert.deepEqual(actions({page:'confirm'}),['cancel','confirmCloseAll'])
+assert.deepEqual(actions({page:'aspect'}).slice(0,4),['back','wide','standard','square'])
+let menuClosed=false,changed=0
 const deferred=[]
-const resetSurface={screen:{name:'test'},canResetPreviewProportions:canReset,resetPreviewProportions(id){
-  assert.equal(menuClosed,true,'The context menu must release its gesture block before reset')
-  assert.equal(id,'first');proportionsReset++
-}}
-const resetScope=vm.createContext({contextGroup:group,contextScreen:'test',surfaces:[resetSurface],
-  closeContext(){menuClosed=true},Qt:{callLater:callback=>deferred.push(callback)}})
-vm.runInContext('(function(){'+resetProportionsBody[1]+'})',resetScope)()
-assert.equal(menuClosed,true);assert.equal(proportionsReset,0)
-deferred[0]();assert.equal(proportionsReset,1)
-console.log('Preview proportions context: exact custom cover, unlocked/free sizing, grouped lead identity and close-before-reset routing passed')
+const apply=vm.runInNewContext('(function(action){'+applyBody[1]+'})',{previewCard:cover,stash:{closeContext(){menuClosed=true}},Qt:{callLater:callback=>deferred.push(callback)}})
+apply(card=>{assert.equal(card,cover);changed++})
+assert.ok(menuClosed);assert.equal(changed,0)
+deferred.shift()();assert.equal(changed,1)
+apply(()=>changed++);cover.displayRecord={id:'replacement'};deferred.shift()();assert.equal(changed,1)
+console.log('Preview context: scoped actions, exact cover identity, deferred changes, proportions, fold, zoom and safe cancel passed')
 const cleanupArray = observer.match(/Component.onDestruction:Quickshell.execDetached\((\[[\s\S]*?\])\)/)
 assert.ok(cleanupArray)
 const cleanup = vm.runInContext(cleanupArray[1],context)[2]

@@ -57,6 +57,7 @@ assert.deepEqual(calls, [[id, 'HEADLESS-1']]);
 // Native hover, drop and gesture updates must not enqueue full snapshots.
 reset();
 model.root=model;
+model.previewZoomByAddress={'0xa1':{scale:2}};
 model.refresh=()=>calls.push('refresh');
 const raw=source.indexOf('    function onRawEvent(event)');
 assert(raw>=0);
@@ -65,6 +66,7 @@ for (const name of ['window-stash-always','window-stash-preview-press','window-s
   model.onRawEvent({name,data:id});
 assert.deepEqual(calls,[]);
 model.onRawEvent({name:'window-stash-restore',data:id});
-model.onRawEvent({name:'closewindow'});
+model.onRawEvent({name:'closewindow',data:'a1'});
+assert.deepEqual(model.previewZoomByAddress,{});
 assert.deepEqual(calls,[[id,'HEADLESS-1'],'refresh','refresh']);
 console.log('Preview activation: bounded owned-record intent, current monitor, duplicate/closing/stale rejection and normal restore routing passed');

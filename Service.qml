@@ -21,7 +21,7 @@ Item {
   property string lifecycleFailureDetail: ""
   property var lifecycleWarnings: []
   property var activeShortcuts: ({})
-  property var snapshot: ({windows: [], monitors: [], settings: {presentation: "floating", scope: "global", grouping: "window", restoreDestination: "current", iconShape: "auto", sizePreset:"100", floatingDirection: "vertical", floatingAnimation:"arc", dragMotion:"physics", dockSide: "bottom", staticDockLock:"locked", floatingPlacement:"edges", dockCorners:"theme", dockCornerRadius:12, iconFrame:"hidden", dockFrame:"hidden", animations:"full", animationSpeed:"normal", dockOpacity:100, iconOpacity:100, hoverPreview:"off", livePreviewCompatibility:"standard", previewSize:"medium", previewPlacement:"auto", previewTitles:"shown", previewDelay:400, previewHideDelay:200, floatingPreviewMonitor:"focused", floatingPreviewSizing:"free", floatingPreviewScale:"100", floatingPreviewUpdate:"hover", floatingPreviewResizeRate:"realtime", floatingPreviewTitles:"hidden", floatingPreviewFrame:"hidden", floatingPreviewLock:"unlocked", floatingPreviewOverlap:"prevent", floatingPreviewInteraction:"off", floatingPreviewActivation:"explicit", floatingPreviewKeyboard:"mouse", floatingPreviewKeyboardFocus:"click", floatingPreviewInteractionFps:"monitor", floatingPreviewControls:"hover", floatingPreviewFullscreen:"preview", floatingPreviewInteractionResize:"off", floatingPreviewExitShortcut:"CTRL + ALT + Escape"}, positions: {}})
+  property var snapshot: ({windows: [], monitors: [], settings: {presentation: "floating", scope: "global", grouping: "window", restoreDestination: "current", iconShape: "auto", sizePreset:"100", floatingDirection: "vertical", floatingAnimation:"arc", dragMotion:"physics", dockSide: "bottom", staticDockLock:"locked", floatingPlacement:"edges", dockCorners:"theme", dockCornerRadius:12, iconFrame:"hidden", dockFrame:"hidden", animations:"full", animationSpeed:"normal", dockOpacity:100, iconOpacity:100, hoverPreview:"off", livePreviewCompatibility:"standard", previewSize:"medium", previewPlacement:"auto", previewTitles:"shown", previewDelay:400, previewHideDelay:200, floatingPreviewMonitor:"focused", floatingPreviewSizing:"free", floatingPreviewScale:"100", floatingPreviewUpdate:"hover", floatingPreviewResizeRate:"realtime", floatingPreviewTitles:"hidden", floatingPreviewFrame:"hidden", floatingPreviewLock:"unlocked", floatingPreviewOverlap:"prevent", floatingPreviewInteraction:"off", floatingPreviewActivation:"explicit", floatingPreviewKeyboard:"mouse", floatingPreviewKeyboardFocus:"click", floatingPreviewFocusBadge:"off", floatingPreviewInteractionFps:"monitor", floatingPreviewControls:"hover", floatingPreviewFullscreen:"preview", floatingPreviewInteractionResize:"off", floatingPreviewExitShortcut:"CTRL + ALT + Escape"}, positions: {}})
   property var queue: []
   property bool pendingRefresh: false
   property string lastError: ""
@@ -105,6 +105,10 @@ Item {
   property int previewInteractionSerial:0
   property int previewInteractionIntentEpoch:0
   property var previewGeometryStates:({})
+  // Keep the user's scale with the live window across restore/re-stash.
+  // A reused address must never inherit the old client's zoom.
+  property var previewZoomByAddress:({})
+  property var clickThroughIds:({})
   property var previewGeometryDrafts:({})
   property var previewGeometryWatchers:({})
   property var pendingPreviewFoldIds:({})
@@ -392,6 +396,23 @@ Item {
   }
   function previewGeometryCommand(args) {return args && ["preview-aspect","preview-geometry","preview-zoom"].indexOf(args[0])>=0}
   function previewGeometryState(id) {return previewGeometryStates[id] || null}
+  function savedPreviewWidth(record) {
+    const saved=previewZoomByAddress[record.address]
+    return saved && saved.pid===record.pid && saved.stableId===record.stableId && record.size?.[0]
+      ? Math.max(1,Math.min(8192,Math.round(record.size[0]*saved.scale))) : 0
+  }
+  function rememberPreviewWidth(id,width) {
+    const record=snapshot.windows.find(w=>w.id===id)
+    if(!record?.address || !record.size?.[0] || !(width>0)) return
+    if(Math.abs(width-record.size[0])<1) delete previewZoomByAddress[record.address]
+    else previewZoomByAddress[record.address]={stableId:record.stableId,pid:record.pid,scale:width/record.size[0]}
+  }
+  function toggleClickThrough(id) {
+    const next=Object.assign({},clickThroughIds)
+    if(next[id]) delete next[id]
+    else next[id]=true
+    clickThroughIds=next
+  }
   function previewResizeCadence() {
     switch(snapshot.settings?.floatingPreviewResizeRate) {
     case "immediate": return 0
@@ -427,6 +448,8 @@ Item {
     })
   }
   function prunePreviewGeometry() {
+    for(const id of Object.keys(clickThroughIds))
+      if(!snapshot.windows.some(w=>w.id===id)) toggleClickThrough(id)
     var states=Object.assign({},previewGeometryStates),drafts=Object.assign({},previewGeometryDrafts),changed=false
     Object.keys(states).forEach(function(id) {
       if(!root.snapshot.windows.some(function(record) {return record.id===id && record.phase==="stashed" && record.previewFolded!==true})) {
@@ -484,7 +507,10 @@ Item {
       next.aspect=Number(result.aspect);next.size=result.size;next.ready=result.ready
       next.nativeRequired=result.nativeRequired===true;next.pending=!next.ready && !next.nativeRequired
       next.reason=result.reason ? String(result.reason) : next.ready ? "" : "Waiting for the application to resize…"
-      if(next.ready) next.captureRevision=epoch
+      if(next.ready) {
+        next.captureRevision=epoch
+        if(next.zoomWidth) rememberPreviewWidth(id,next.size?.[0])
+      }
     }
     var states=Object.assign({},previewGeometryStates);states[id]=next;previewGeometryStates=states
   }
@@ -1019,14 +1045,6 @@ Item {
     var surface=surfaces.find(function(item) {return item.screen.name===name})
     if(surface) Qt.callLater(function() {surface.activatePreviewInteraction(windows[0].id)})
   }
-  function resetPreviewProportionsContext() {
-    var group=contextGroup,name=contextScreen
-    var surface=surfaces.find(function(item) {return item.screen.name===name})
-    if(!surface || !surface.canResetPreviewProportions(group)) return
-    var id=group.windows[0].id
-    closeContext()
-    Qt.callLater(function() {surface.resetPreviewProportions(id)})
-  }
   function restoreContext(destination) {
     var windows=contextWindows(),name=contextScreen,workspace=contextWorkspace,group=contextGroup
     closeContext()
@@ -1173,6 +1191,7 @@ Item {
     options.floatingPreviewInteractionResize=["off","on"]; options.floatingPreviewInteraction=["off","on","always"]; options.floatingPreviewActivation=["explicit","ignore","click"]
     options.floatingPreviewKeyboard=["mouse","click"]; options.floatingPreviewKeyboardFocus=["click","hover"]; options.floatingPreviewInteractionFps=["monitor","30","60","uncapped"]
     options.floatingPreviewControls=["hover","always"]; options.floatingPreviewFullscreen=["preview","desktop"]
+    options.floatingPreviewFocusBadge=["off","on"]
     var numericLimits={dockCornerRadius:64,dockOpacity:100,iconOpacity:100,previewDelay:1500,previewHideDelay:1000}
     if (numericLimits[key] !== undefined) {
       if (!/^(0|[1-9][0-9]{0,3})$/.test(String(value)) || Number(value) > numericLimits[key]) {
@@ -1312,6 +1331,7 @@ Item {
       // restore can change membership and needs the normal refresh below.
       if (event.name==="window-stash-restore") root.restoreNativePreviewWindow(String(event.data || ""))
       else if (event.name.startsWith("window-stash-")) return
+      if (event.name==="closewindow") delete root.previewZoomByAddress["0x"+String(event.data).replace(/^0x/,"")]
       if (event.name==="activewindowv2" && root.snapshot.windows.length) externalActivationDelay.restart()
       if (event.name==="configreloaded") {
         shortcutSyncDelay.restart()

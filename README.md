@@ -69,6 +69,9 @@ migrate automatically, preserving customized files and backing up legacy integra
 | Middle-click / title × | Close represented stashed windows; title × requires titles enabled. Interactive content receives application input. |
 | Drag | Move floating items or an unlocked static dock. Preview sides change proportions; corners scale proportionally; Super+corners reshape freely. |
 | Left-drag the preview toolbar | Move an unlocked preview from anywhere on the toolbar, including its buttons. A click still runs the button's action. |
+| Right-drag the toolbar | Resize freely. The opposite corner stays fixed and the preview shows its dimensions. |
+| Scroll on the toolbar | Zoom the content inside the frame. |
+| Middle-click the toolbar | Fold the preview into an icon. |
 | Super+left drag preview | Move an unlocked preview in Manual or Always mode. A stationary Super+left click activates a Manual preview. |
 | Super+right drag preview | Resize freely from anywhere on the preview, using the starting quadrant as the dragged corner. |
 | Super+scroll over preview | Scroll up to enlarge the app content or down to fit more inside the same frame. |
@@ -164,13 +167,22 @@ ordinary corners preserve proportions, Super+corners change both dimensions.
 Super+right drag anywhere on the preview also resizes freely, keeping the opposite
 corner fixed. It works during interaction even with resize handles hidden.
 Original restoration geometry stays intact. Position, size and proportions persist
-per monitor, separately from icon positions. Right-click **Reset preview proportions**
-to restore the original ratio. Locked placement or preset sizing disables resizing.
+per monitor, separately from icon positions. The window menu offers **Aspect ratio**
+presets from portrait to ultrawide and **Reset preview proportions** for the original
+ratio. Locked placement or preset sizing disables resizing.
 
 **Super+scroll** changes the hidden app's working size while keeping the preview
 in place. Each wheel step changes the scale by a factor of 1.05, subject to the
 app's minimum size. Restoring the window returns it to its original desktop size.
 Zoom is available in Manual and Always, and on free, unlocked view-only previews.
+The percentage shows the original window width divided by the current app width.
+The shell remembers this scale for the same window across restores until the
+window closes or the shell restarts. **Reset content zoom** returns to the
+original width and keeps your chosen frame proportions.
+
+Choose **Make click-through** on a single preview to pass clicks, scrolling and
+drops through it. Its toolbar stays visible. Use **Manage → Turn off click-through**
+to take input again. Restoring the window also clears this option.
 
 | Key | Default | Options / meaning |
 |---|---|---|
@@ -191,7 +203,7 @@ drag, then resume the saved capture policy. **On release** waits until you let
 go. Every mode sends the final size immediately on release. Super+scroll stays
 independent of this setting.
 
-Minimize over a preview to fold it into an icon. Clicking the
+Use **Fold into icon** in the window menu or minimize over the preview. Clicking the
 icon or using newest/FIFO unfolds it first; the next action restores the window
 without changing stash order. Context-menu and CLI restore skip folding stages.
 App covers fold together; expanded thumbnails fold individually. Folded icons
@@ -216,6 +228,7 @@ click.
 | `floatingPreviewInteraction` | `off` | `off`, `on` (Manual), `always` |
 | `floatingPreviewActivation` | `explicit` | For a passive preview, `explicit` restores, `ignore` does nothing, and `click` starts Manual interaction. Always sends clicks to the app. |
 | `floatingPreviewKeyboard` | `mouse` | `mouse` enables pointer input only. `click` enables mouse and keyboard input. |
+| `floatingPreviewFocusBadge` | `off` | Choose `on` to mark the keyboard target with a small keyboard symbol. |
 | `floatingPreviewKeyboardFocus` | `click` | In **Always** with **Mouse and keyboard**, choose **On click** or **Follow pointer** to decide which preview receives typing and app shortcuts. |
 | `floatingPreviewFullscreen` | `preview` | `preview`: fullscreen inside miniature; `desktop`: restore for fullscreen |
 | `floatingPreviewInteractionFps` | `monitor` | `monitor`, `30`, `60`, `uncapped` |
