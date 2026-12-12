@@ -2970,21 +2970,25 @@ int dragTargets(lua_State* state) {
                 throw std::invalid_argument("Expected a drag target table");
             DragTarget target;
             const auto name = stringField(state, item, "monitor");
+            if (name.empty())
+                throw std::invalid_argument("Expected a drag target monitor name");
             PHLMONITOR monitor;
             for (const auto& candidate : State::monitorState()->monitors())
                 if (candidate->m_name == name)
                     monitor = candidate;
-            if (!monitor || !monitor->m_dpmsStatus)
-                throw std::invalid_argument("The drag target monitor is unavailable");
             target.monitor = monitor;
-            const CBox output{monitor->m_position, monitor->m_size};
+            const bool outputAvailable = monitor && monitor->m_dpmsStatus;
+            const CBox output = outputAvailable ? CBox{monitor->m_position, monitor->m_size} : CBox{};
+            auto checkOutput = [&](const CBox& box) {
+                if (outputAvailable && (box.x < output.x || box.y < output.y || box.x + box.w > output.x + output.w
+                    || box.y + box.h > output.y + output.h))
+                    throw std::invalid_argument("Drag target geometry is outside its monitor");
+            };
             auto rectangle = [&](const char* field) {
                 lua_getfield(state, item, field);
                 auto box = readRect(state, -1);
                 lua_pop(state, 1);
-                if (box.x < output.x || box.y < output.y || box.x + box.w > output.x + output.w
-                    || box.y + box.h > output.y + output.h)
-                    throw std::invalid_argument("Drag target geometry is outside its monitor");
+                checkOutput(box);
                 return box;
             };
             target.bounds = rectangle("bounds");
@@ -3014,13 +3018,12 @@ int dragTargets(lua_State* state) {
                 lua_rawgeti(state, -1, j);
                 const auto box = readRect(state, -1);
                 lua_pop(state, 1);
-                if (box.x < output.x || box.y < output.y || box.x + box.w > output.x + output.w
-                    || box.y + box.h > output.y + output.h)
-                    throw std::invalid_argument("Drag target exclusions are outside their monitor");
+                checkOutput(box);
                 target.excluded.push_back(box);
             }
             lua_pop(state, 2);
-            lease.targets.push_back(std::move(target));
+            if (outputAvailable)
+                lease.targets.push_back(std::move(target));
         }
         lua_pop(state, 1);
         const auto accepted = lease.targets.size();
