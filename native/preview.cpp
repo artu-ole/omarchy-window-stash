@@ -3900,11 +3900,19 @@ CFunctionHook* optionalHook(const std::string& name, const std::string& demangle
 void renderWindow(Render::IHyprRenderer* renderer, Render::CRenderContext& context, PHLWINDOW window, PHLMONITOR monitor,
                   const Render::SWindowRenderPresentation& presentation, const Time::steady_tp& time, bool decorate,
                   Render::eRenderPassMode mode, bool ignorePosition, bool standalone) {
+    struct SnapshotScope {
+        bool& flag;
+        bool previous = flag;
+        ~SnapshotScope() { flag = previous; }
+    } scope{context.m_renderingSnapshot};
     // Workspace-scene selection includes mapped, non-inert popups even when
     // their window is hidden. Scope that choice to the interactive capture.
     auto capture = presentation;
     if (standalone && popupsSupported && interaction && sameWindow(interaction->identity, window.get(), true)) {
         capture.workspaceScene = true;
+        // Standalone rendering skips window blur, but popup shadows still
+        // sample the monitor backdrop unless this pass is a snapshot.
+        context.m_renderingSnapshot = true;
         if (interaction->monitor == monitor && !context.m_blockSurfaceFeedback)
             interaction->lastCapture = time;
     }

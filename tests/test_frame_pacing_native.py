@@ -37,7 +37,10 @@ struct Monitor {
     void scheduleFrame(int = 0) { ++requests; }
 };
 using PHLMONITOR = std::shared_ptr<Monitor>;
+bool operator==(const std::weak_ptr<Monitor>& a, const PHLMONITOR& b) { return a.lock() == b; }
 struct Window { std::weak_ptr<Monitor> m_monitor; };
+using PHLWINDOW = std::shared_ptr<Window>;
+namespace Time { using steady_tp = Clock::time_point; }
 constexpr auto FRAME_TIME = 66666666ns;
 namespace State {
     struct Active { bool contains(PHLMONITOR m) { return m->m_dpmsStatus; } };
@@ -53,8 +56,21 @@ namespace Screenshare {
 }
 using Listener = std::function<void(PHLMONITOR)>;
 struct Render {
+    struct IHyprRenderer {};
+    struct CRenderContext { bool m_renderingSnapshot = false, m_blockSurfaceFeedback = false; };
+    struct SWindowRenderPresentation { bool workspaceScene = false; };
+    using eRenderPassMode = int;
     std::shared_ptr<Listener> listen(Listener fn) { return std::make_shared<Listener>(fn); }
 };
+bool popupsSupported = true;
+bool sameWindow(const auto& identity, Window* window, bool) { return identity.window.lock().get() == window; }
+bool snapshot, scene;
+void draw(Render::IHyprRenderer*, Render::CRenderContext& context, PHLWINDOW, PHLMONITOR,
+          const Render::SWindowRenderPresentation& presentation, const Time::steady_tp&, bool, int, bool, bool) {
+    snapshot = context.m_renderingSnapshot;
+    scene = presentation.workspaceScene;
+}
+struct Hook { decltype(&draw) m_original = draw; } hook, *renderWindowHook = &hook;
 namespace Event {
     struct Bus { struct { struct { Render preChecks; } render; } m_events; };
     auto bus() { static Bus b; return &b; }
@@ -105,7 +121,19 @@ int main() {
     // A real capture on the selected output takes precedence over a competing
     // synthetic callback, with a timed fallback if capture stalls.
     window->m_monitor = slow;
-    interaction->lastCapture = interaction->lastSynthetic = Clock::time;
+    Render::CRenderContext context;
+    auto render = [&](PHLWINDOW source, bool standalone) {
+        renderWindow(nullptr, context, source, slow, {}, Clock::time, false, 0, true, standalone);
+    };
+    // Only the interactive capture includes hidden popups without desktop blur.
+    render(window, false);
+    assert(!snapshot && !scene);
+    render(std::make_shared<Window>(), true);
+    assert(!snapshot && !scene);
+    render(window, true);
+    assert(snapshot && scene && !context.m_renderingSnapshot);
+    assert(interaction->lastCapture == Clock::time);
+    interaction->lastSynthetic = Clock::time;
     presentInteraction(slow, interactionInterval);
     assert(frames == 0);
     interactionTimer->delay.reset();
@@ -157,7 +185,7 @@ class FramePacingTests(unittest.TestCase):
     def test_deadlines_render_events_and_release(self):
         src = Path(__file__).resolve().parents[1] / 'native/preview.cpp'
         rates = re.search(r'^enum class FrameRate \{[^}]+\};', src.read_text(), re.M)[0]
-        functions = (('Clock::duration', 'framePeriod'), ('Clock::time_point', 'captureDeadline'),
+        functions = (('void', 'renderWindow'), ('Clock::duration', 'framePeriod'), ('Clock::time_point', 'captureDeadline'),
                      ('void', 'presentInteraction'), ('void', 'scheduleInteractionFrames'))
         scheduler = ''.join(production_function(result, name) for result, name in functions)
         with tempfile.TemporaryDirectory(prefix='stash-pacing-') as tmp:
