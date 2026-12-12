@@ -20,10 +20,10 @@ Ui.BorderSurface {
   readonly property var eligible:stash.scopeWindows(screenName,stash.contextWorkspace)
   readonly property bool targetBusy:targets.some(function(w) { return !!menu.stash.pendingCloseIds[w.id] })
   readonly property bool allBusy:eligible.length>0 && eligible.every(function(w) { return !!menu.stash.pendingCloseIds[w.id] })
-  readonly property var palette:Commons.Color.popups
+  readonly property var menuColors:Commons.Color.popups
   readonly property var metrics:Style.spacing
   readonly property var fonts:Style.font
-  readonly property real padding:metrics.sm
+  readonly property real contentInset:metrics.sm
   readonly property real margin:Math.min(metrics.sm,area.width/2,area.height/2)
   readonly property bool interactionAvailable:stash.snapshot.settings.presentation==="previews"
     && stash.snapshot.settings.floatingPreviewInteraction==="on" && targets.length===1 && targets[0].previewFolded!==true && !targetBusy
@@ -44,14 +44,14 @@ Ui.BorderSurface {
   z:30000
   opacity:reveal
   width:Math.max(1,Math.min(Style.space(350),area.width-margin*2))
-  height:Math.max(1,Math.min(content.implicitHeight+padding*2+borderTop+borderBottom,area.height-margin*2))
+  height:Math.max(1,Math.min(content.implicitHeight+contentInset*2+borderTop+borderBottom,area.height-margin*2))
   x:Math.max(area.x+margin,Math.min(area.x+area.width-margin-width,
       stash.contextPoint.x+width<=area.x+area.width-margin ? stash.contextPoint.x : stash.contextPoint.x-width))
   y:Math.max(area.y+margin,Math.min(area.y+area.height-margin-height,
       stash.contextPoint.y+height<=area.y+area.height-margin ? stash.contextPoint.y : stash.contextPoint.y-height))
   radius:Style.cornerRadius
-  color:palette.background
-  borderSpec:Border.surfaceSpec("popups","border",palette.border,Style.normalBorderWidth)
+  color:menuColors.background
+  borderSpec:Border.surfaceSpec("popups","border",menuColors.border,Style.normalBorderWidth)
   signal inputChanged()
   Behavior on reveal { NumberAnimation { duration:Motion.duration(menu.animations,menu.opened ? 120 : 90,90,menu.animationSpeed); easing.type:Easing.OutCubic } }
   onRevealChanged: { if (reveal>0 && reveal<1) frames++; inputChanged() }
@@ -141,10 +141,10 @@ Ui.BorderSurface {
   Flickable {
     id:viewport
     anchors.fill:parent
-    anchors.leftMargin:menu.padding+menu.borderLeft
-    anchors.rightMargin:menu.padding+menu.borderRight
-    anchors.topMargin:menu.padding+menu.borderTop
-    anchors.bottomMargin:menu.padding+menu.borderBottom
+    anchors.leftMargin:menu.contentInset+menu.borderLeft
+    anchors.rightMargin:menu.contentInset+menu.borderRight
+    anchors.topMargin:menu.contentInset+menu.borderTop
+    anchors.bottomMargin:menu.contentInset+menu.borderBottom
     contentWidth:width; contentHeight:content.implicitHeight
     clip:true
     boundsBehavior:Flickable.StopAtBounds
@@ -157,7 +157,7 @@ Ui.BorderSurface {
         id:caption
         text:menu.stash.contextGroup ? (menu.stash.contextGroup.title || menu.stash.contextGroup.app || "Stashed window") : "Stashed window"
         textFormat:Text.PlainText
-        color:menu.palette.text
+        color:menu.menuColors.text
         font.family:menu.fonts.family
         font.pixelSize:menu.fonts.caption
         elide:Text.ElideRight
@@ -171,7 +171,7 @@ Ui.BorderSurface {
         visible:menu.unfoldAvailable
         text:menu.targets.length>1 ? "Show previews" : "Show preview"
         enabled:visible
-        animations:menu.animations; animationSpeed:menu.animationSpeed; foreground:menu.palette.text
+        animations:menu.animations; animationSpeed:menu.animationSpeed; foreground:menu.menuColors.text
         Layout.fillWidth:true; leftAlign:true; hasCursor:menu.buttons[menu.currentIndex]===unfoldButton
         onHovered:function(value) { if(value && enabled) menu.currentIndex=menu.buttons.indexOf(unfoldButton) }
         onClicked:menu.stash.unfoldContextPreviews()
@@ -179,7 +179,7 @@ Ui.BorderSurface {
       StashButton {
         id:hereButton
         text:"Restore here"; enabled:menu.targets.length>0 && !menu.targetBusy
-        animations:menu.animations; animationSpeed:menu.animationSpeed; foreground:menu.palette.text
+        animations:menu.animations; animationSpeed:menu.animationSpeed; foreground:menu.menuColors.text
         Layout.fillWidth:true; leftAlign:true; hasCursor:menu.buttons[menu.currentIndex]===hereButton
         onHovered:function(value) { if (value && enabled) menu.currentIndex=menu.buttons.indexOf(hereButton) }
         onClicked:menu.stash.restoreContext("current")
@@ -187,7 +187,7 @@ Ui.BorderSurface {
       StashButton {
         id:originalButton
         text:"Restore to original workspace"; enabled:menu.targets.length>0 && !menu.targetBusy
-        animations:menu.animations; animationSpeed:menu.animationSpeed; foreground:menu.palette.text
+        animations:menu.animations; animationSpeed:menu.animationSpeed; foreground:menu.menuColors.text
         Layout.fillWidth:true; leftAlign:true; hasCursor:menu.buttons[menu.currentIndex]===originalButton
         onHovered:function(value) { if (value && enabled) menu.currentIndex=menu.buttons.indexOf(originalButton) }
         onClicked:menu.stash.restoreContext("original")
@@ -196,7 +196,7 @@ Ui.BorderSurface {
         id:interactButton
         visible:menu.interactionAvailable
         text:"Interact with window";enabled:menu.interactionAvailable
-        animations:menu.animations;animationSpeed:menu.animationSpeed;foreground:menu.palette.text
+        animations:menu.animations;animationSpeed:menu.animationSpeed;foreground:menu.menuColors.text
         Layout.fillWidth:true;leftAlign:true;hasCursor:menu.buttons[menu.currentIndex]===interactButton
         onHovered:function(value) {if(value && enabled) menu.currentIndex=menu.buttons.indexOf(interactButton)}
         onClicked:menu.stash.interactContext()
@@ -205,7 +205,7 @@ Ui.BorderSurface {
         id:proportionsResetButton
         visible:menu.proportionsResetAvailable
         text:"Reset preview proportions";enabled:menu.proportionsResetAvailable
-        animations:menu.animations;animationSpeed:menu.animationSpeed;foreground:menu.palette.text
+        animations:menu.animations;animationSpeed:menu.animationSpeed;foreground:menu.menuColors.text
         Layout.fillWidth:true;leftAlign:true;hasCursor:menu.buttons[menu.currentIndex]===proportionsResetButton
         onHovered:function(value) {if(value && enabled) menu.currentIndex=menu.buttons.indexOf(proportionsResetButton)}
         onClicked:menu.stash.resetPreviewProportionsContext()
@@ -214,16 +214,16 @@ Ui.BorderSurface {
         id:closeButton
         text:menu.targetBusy ? "Closing…" : menu.stash.contextIds.length>1 ? "Close stashed windows ("+menu.targets.length+")" : "Close window"
         enabled:menu.targets.length>0 && !menu.targetBusy
-        animations:menu.animations; animationSpeed:menu.animationSpeed; foreground:menu.palette.text
+        animations:menu.animations; animationSpeed:menu.animationSpeed; foreground:menu.menuColors.text
         Layout.fillWidth:true; leftAlign:true; hasCursor:menu.buttons[menu.currentIndex]===closeButton
         onHovered:function(value) { if (value && enabled) menu.currentIndex=menu.buttons.indexOf(closeButton) }
         onClicked:menu.stash.closeContextWindows()
       }
-      Ui.PanelSeparator { id:separator; foreground:menu.palette.text; Layout.fillWidth:true; Layout.topMargin:menu.metrics.xxs; Layout.bottomMargin:menu.metrics.xxs }
+      Ui.PanelSeparator { id:separator; foreground:menu.menuColors.text; Layout.fillWidth:true; Layout.topMargin:menu.metrics.xxs; Layout.bottomMargin:menu.metrics.xxs }
       StashButton {
         id:allButton
         text:"All stashed windows…"; enabled:menu.stash.snapshot.windows.length>0
-        animations:menu.animations; animationSpeed:menu.animationSpeed; foreground:menu.palette.text
+        animations:menu.animations; animationSpeed:menu.animationSpeed; foreground:menu.menuColors.text
         Layout.fillWidth:true; leftAlign:true; hasCursor:menu.buttons[menu.currentIndex]===allButton
         onHovered:function(value) { if (value && enabled) menu.currentIndex=menu.buttons.indexOf(allButton) }
         onClicked:menu.stash.allWindows(menu.screenName)
@@ -232,7 +232,7 @@ Ui.BorderSurface {
         id:closeAllButton
         text:(menu.stash.snapshot.settings.scope==="workspace" ? "Close all in this workspace (" : "Close all stashed windows (")+menu.eligible.length+")"
         enabled:menu.eligible.length>0 && !menu.allBusy
-        animations:menu.animations; animationSpeed:menu.animationSpeed; foreground:menu.palette.text
+        animations:menu.animations; animationSpeed:menu.animationSpeed; foreground:menu.menuColors.text
         Layout.fillWidth:true; leftAlign:true; hasCursor:menu.buttons[menu.currentIndex]===closeAllButton
         onHovered:function(value) { if (value && enabled) menu.currentIndex=menu.buttons.indexOf(closeAllButton) }
         onClicked:menu.stash.closeContextAll()
@@ -240,7 +240,7 @@ Ui.BorderSurface {
       StashButton {
         id:settingsButton
         text:"Settings…"
-        animations:menu.animations; animationSpeed:menu.animationSpeed; foreground:menu.palette.text
+        animations:menu.animations; animationSpeed:menu.animationSpeed; foreground:menu.menuColors.text
         Layout.fillWidth:true; leftAlign:true; hasCursor:menu.buttons[menu.currentIndex]===settingsButton
         onHovered:function(value) { if (value && enabled) menu.currentIndex=menu.buttons.indexOf(settingsButton) }
         onClicked:menu.stash.openDialog("settings",menu.screenName,[],null)
