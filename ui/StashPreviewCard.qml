@@ -71,6 +71,8 @@ Item {
   readonly property var desktop:DesktopEntries.heuristicLookup(displayRecord ? String(displayRecord.app || "") : "")
   readonly property var dimensions:Geometry.dimensions(width,geometryRecord,{x:0,y:0,width:Math.max(1,width),height:Math.max(1,maximumHeight)},titleVisible,frameVisible,aspectOverride)
   readonly property var sourceGeometryState:displayRecord && typeof stash.previewGeometryState==="function" ? stash.previewGeometryState(displayRecord.id) : null
+  readonly property bool sourceGeometryPending:!!sourceGeometryState && (sourceGeometryState.pending
+    || (sourceGeometryState.ready && appliedGeometryEpoch!==sourceGeometryState.captureRevision))
   readonly property bool geometryReady:!resizing && ((!sourceGeometryState && !(displayRecord && displayRecord.previewResized) && customFrameMatches()) || (sourceGeometryState && sourceGeometryState.ready && appliedGeometryEpoch===sourceGeometryState.captureRevision
     && !awaitingGeometryCapture && frameMatchesGeometry()))
   readonly property string geometryReason:resizing ? "Finish resizing to interact" : !geometryReady
@@ -437,7 +439,7 @@ Item {
     var state=sourceGeometryState
     if(!state || !state.ready || !state.captureRevision || state.captureRevision===appliedGeometryEpoch || resizing || !visible || !captureAllowed || retiring || (displayRecord && displayRecord.previewFolded===true)) return
     var restart=thumbnail.active
-    appliedGeometryEpoch=state.captureRevision;expectedSourceAspect=Number(state.aspect);awaitingGeometryCapture=true
+    awaitingGeometryCapture=true;appliedGeometryEpoch=state.captureRevision;expectedSourceAspect=Number(state.aspect)
     sourceGeometryAccepted(state)
     if(restart && typeof thumbnail.restartCapture==="function") thumbnail.restartCapture()
     else checkGeometryFrame()
@@ -496,6 +498,7 @@ Item {
     height:Math.max(1,card.height-card.dimensions.header-card.dimensions.inset*2)
     record:card.displayRecord;stash:card.stash
     mode:card.live ? "live" : "still"
+    resizing:card.sourceResizeActive || card.sourceGeometryPending || card.awaitingGeometryCapture
     visible:card.captureAllowed && card.visible && !card.retiring && !!card.displayRecord && card.displayRecord.previewFolded!==true
     active:visible && !card.deferCapture
     animations:card.animations;animationSpeed:card.animationSpeed

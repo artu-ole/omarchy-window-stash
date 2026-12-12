@@ -20,6 +20,7 @@ Item {
   property var record
   property string mode:"still"
   property bool active:false
+  property bool resizing:false
   property string animations:"off"
   property string animationSpeed:"normal"
   property size sourceSize:Qt.size(640,420)

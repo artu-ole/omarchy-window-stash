@@ -35,7 +35,9 @@ Item {
   property var captureSource
   property bool paintCursor
   property bool live
-  property bool hasContent:true
+  property bool hasContent:!!captureSource && captureSource.frames
+  implicitWidth:200
+  implicitHeight:100
   property size sourceSize:Qt.size(400,200)
   property size constraintSize
   signal stopped()
@@ -81,7 +83,7 @@ ShellRoot {
       })
     }
   }
-  QtObject {id:handle;signal closed()}
+  QtObject {id:handle;property bool frames:true;signal closed()}
   Item {
     Repeater {
       id:cards
@@ -128,13 +130,31 @@ ShellRoot {
       } else if (root.phase===6) {
         if (!first.hasContent) return
         check(Hyprland.refreshes===6,"Stalled identity query blocked later capture")
+        first.resizing=true
         first.captureView.children[0].hasContent=false
-      } else {
+        check(!first.hasContent && !first.contentRect(),"Retained frame enabled input")
+      } else if (root.phase===7) {
         if (!first.hasContent) return
         check(Hyprland.refreshes===7 && first.eligible,"A silently ended recording did not recover")
+        first.captureView.children[0].hasContent=false
+      } else if (root.phase===8) {
+        if (!first.hasContent) return
+        check(Hyprland.refreshes===8 && first.eligible,"A second resize interruption lost the preview")
+        handle.frames=false
+      } else if (root.phase===9) {
+        if (!first.failed) return
+        check(Hyprland.refreshes===9 && !first.eligible && !first.acceptedHandle,"Empty replacement stream retried indefinitely")
+        handle.frames=true
+        first.restartCapture()
+      } else if (root.phase===10) {
+        if (!first.hasContent) return
+        first.captureView.children[0].stopped()
+        check(!first.eligible && !first.hasContent && first.acceptedHandle===handle,"Resize lost the handle guard during revalidation")
         Hyprland.toplevels={values:[]}
         Hyprland.toplevels={values:[{address:"ab",lastIpcObject:root.client,wayland:handle}]}
-        check(first.failed && !first.eligible,"A replaced handle reopened without verification")
+      } else {
+        if (root.previewClientLookup.inFlight || root.previewClientLookup.pending) return
+        check(first.failed && !first.eligible && !first.acceptedHandle,"A replaced handle reopened without verification")
         console.log("PREVIEW_CAPTURE_QT_PASS");Qt.quit()
       }
       root.phase++
@@ -153,5 +173,5 @@ ShellRoot {
     assert result.returncode == 0 and 'PREVIEW_CAPTURE_QT_PASS' in output, output
     assert not any(error in output for error in ('Binding loop', 'ReferenceError', 'TypeError', 'Cannot assign', 'Cannot read')), output
     calls = (folder/'calls').read_text().splitlines()
-    assert calls.count('-j clients') == 7, calls
+    assert calls.count('-j clients') == 11, calls
     print('Qt capture: burst sharing, late activation, stale reply rejection and bounded resize recovery passed')

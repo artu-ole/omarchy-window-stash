@@ -20,6 +20,7 @@ Item {
   property var record
   property string mode:"still"
   property bool active:false
+  property bool resizing:false
   property string animations:"off"
   property string animationSpeed:"normal"
   property size sourceSize:Qt.size(640,420)
@@ -145,6 +146,7 @@ ShellRoot {
           config=Object.assign({},previews.config);config.floatingPreviewTitles="hidden";previews.config=config
           one().x=200;one().y=180;previews.save(one());originalHeight=one().height
           one().resizing=true;one().resizePressed("right");one().resizeRequested(140,0,"right")
+          check(image().resizing,"Side drag did not prepare resize recovery")
           check(one().sourceResizeActive && image().mode==="live" && previews.config.floatingPreviewUpdate==="still","Responsive side drag did not temporarily update a Snapshot preview")
           near(one().height,originalHeight,"Horizontal edge changed the orthogonal dimension")
           check(one().aspectOverride>2 && fake.requests.length===1 && !fake.requests[0].settle,"Edge drag did not request live source reflow")
@@ -153,15 +155,18 @@ ShellRoot {
           check(fake.requests.length===2 && fake.requests[1].settle,"Edge release did not flush final native readiness")
           check(fake.saved[one().key].length===4,"Custom proportions were not persisted")
         } else if(root.phase===1) {
+          check(image().resizing,"Release discarded the frame before the application resized")
           check(!one().geometryReady && one().canResize && !one().beginNativeInteraction(),"Pending resize acquired input or locked management")
           fake.ready(2.2,[924,420])
         } else if(root.phase===2) {
+          check(image().resizing,"Release discarded the frame before capture restarted")
           near(one().aspectOverride,2.2,"Client-accepted aspect was ignored")
           near(one().x,200,"Accepted horizontal aspect moved the opposite edge")
           near(one().height,originalHeight,"Accepted horizontal aspect changed its fixed height")
           check(image().restarts===1 && !one().geometryReady,"Native readiness enabled input before a fresh capture")
           image().sourceSize=Qt.size(924,420);image().hasFrame=true
         } else if(root.phase===3) {
+          check(!image().resizing,"Fresh capture retained the resize frame")
           check(one().geometryReady && image().restarts===1,"Matching fresh frame did not unlock input exactly once")
           requestsBeforeCorner=fake.requests.length
           one().resizing=true;one().resizePressed("bottom-right");one().resizeRequested(40,20,"bottom-right")

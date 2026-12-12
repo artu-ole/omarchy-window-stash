@@ -666,7 +666,7 @@ Item {
         return target.aspectOverride || 0
       }
       deferCapture: openingAspect>0 && !Geometry.sameAspect(record.size,[openingAspect,1])
-        && (!sourceGeometryState || sourceGeometryState.pending || (sourceGeometryState.ready && appliedGeometryEpoch!==sourceGeometryState.captureRevision))
+        && (!sourceGeometryState || sourceGeometryPending)
       // An unresponsive app may never acknowledge its resize. Keep the
       // passive preview available while geometryReady continues to guard input.
       Timer {

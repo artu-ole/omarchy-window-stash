@@ -14,6 +14,7 @@ Item {
   property var stash:null
   property string mode:"still"
   property bool active:false
+  property bool resizing:false
   property string animations:"full"
   property string animationSpeed:"normal"
   readonly property var popupColors:Commons.Color.popups
@@ -45,7 +46,7 @@ Item {
     && stash.snapshot.settings.livePreviewCompatibility==="enhanced"
   function syncCompatibility() { if (stash) stash.previewCompatibilityRequest(compatibilityKey,compatibilityRequested && record ? record.id : "") }
   onCompatibilityRequestedChanged:syncCompatibility()
-  onIdentityKeyChanged: { begin(); syncCompatibility() }
+  onIdentityKeyChanged: { resizeFrame.sourceItem=null; begin(); syncCompatibility() }
   readonly property CaptureItem captureView:captureLoader.item as CaptureItem
   readonly property bool hasContent:!!captureView && captureView.hasContent
   readonly property size sourceSize:hasContent && eligible ? captureView.sourceSize : Qt.size(0,0)
@@ -57,6 +58,7 @@ Item {
 
   function unavailable(reason) {
     if (!active) return
+    resizeFrame.sourceItem=null
     failureReason=reason || "stream-ended"
     failed=true; lookupBatch=0; acceptedHandle=null; verifiedClient=null
     deadline.stop()
@@ -70,7 +72,10 @@ Item {
   }
   function begin(retrying) {
     lookupBatch=0; retriedStream=retrying===true
-    handleAccepted=false; verifiedClient=null; acceptedHandle=null; failed=false; failureReason=""
+    // Keep watching the exact handle behind a retained frame, but require
+    // a fresh client lookup before opening the replacement stream.
+    verifiedClient=null; failed=false; failureReason=""
+    if (!resizeFrame.sourceItem) { handleAccepted=false; acceptedHandle=null }
     deadline.stop()
     if (!active) return
     if (!Capture.validRecord(record)) { unavailable("invalid-record"); return }
@@ -112,7 +117,7 @@ Item {
     captureView.refreshFrame()
     return true
   }
-  onActiveChanged:begin()
+  onActiveChanged: { resizeFrame.sourceItem=null; begin() }
   onCandidateIpcChanged: {
     if (handleAccepted && !Capture.matches(record,candidateIpc)) unavailable()
     else acceptCandidate()
@@ -121,9 +126,18 @@ Item {
     if (handleAccepted && (!sourceHandle || sourceHandle!==acceptedHandle)) unavailable()
     else acceptCandidate()
   }
+  onResizingChanged: {
+    if (!resizing) resizeFrame.sourceItem=null
+    else if (hasContent && eligible) { retriedStream=false; resizeFrame.save() }
+  }
+  onSourceSizeChanged:if (resizing && hasContent) Qt.callLater(resizeFrame.save)
   onHasContentChanged: {
-    if (hasContent) deadline.stop()
-    else if (active && !failed) {
+    if (hasContent) {
+      deadline.stop()
+      // Each successful resize frame ends one interruption. A replacement
+      // stream that never produces a frame still gets no further retries.
+      if (resizing) retriedStream=false
+    } else if (active && !failed) {
       // A resize can briefly empty a verified stream, or end its recording
       // without emitting stopped. Give it a chance to refill before retrying.
       deadline.interval=eligible ? 100 : 1000
@@ -181,13 +195,39 @@ Item {
     active:image.eligible
     sourceComponent:CaptureItem {}
     opacity:image.hasContent ? 1 : 0
-    Behavior on opacity { NumberAnimation { id:captureFade; duration:Motion.duration(image.animations,140,90,image.animationSpeed); easing.type:Easing.OutCubic } }
+    Behavior on opacity {
+      enabled:!image.resizing
+      NumberAnimation { id:captureFade; duration:Motion.duration(image.animations,140,90,image.animationSpeed); easing.type:Easing.OutCubic }
+    }
+  }
+  // Keep the last verified proportions on the GPU across buffer changes.
+  // This image is display-only and never counts as fresh content for input.
+  ShaderEffectSource {
+    id:resizeFrame
+    property bool saving:false
+    function save() {
+      if (!image.resizing || !image.eligible || !image.hasContent) return
+      var rect=image.contentRect()
+      if (rect.width<=0 || rect.height<=0) return
+      sourceRect=Qt.rect(rect.x,rect.y,rect.width,rect.height)
+      sourceItem=captureLoader
+      saving=true
+      scheduleUpdate()
+    }
+    live:false
+    z:-1
+    visible:!!sourceItem && (saving || !image.hasContent)
+    onScheduledUpdateCompleted:saving=false
+    anchors.centerIn:parent
+    readonly property real aspect:sourceRect.height>0 ? sourceRect.width/sourceRect.height : 1
+    width:Math.min(parent.width,parent.height*aspect)
+    height:width/aspect
   }
   Column {
     anchors.centerIn:parent
     width:Math.max(0,Math.min(parent.width-16,240))
     spacing:image.metrics.sm
-    visible:!image.hasContent
+    visible:!image.hasContent && !resizeFrame.sourceItem
     Image {
       id:fallback
       anchors.horizontalCenter:parent.horizontalCenter
