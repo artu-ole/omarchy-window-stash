@@ -15,12 +15,14 @@ import signal
 import socket
 import subprocess
 import sys
+import threading
 import time
 import uuid
 
 sys.dont_write_bytecode = True
 from stash import CHOICES, DEFAULTS, LOCAL_SHORTCUT_DEFAULTS, PLUGIN, PREFIX, Stash, atomic_json, lua
 import shortcuts
+from settings_ui import check_on_start
 
 # Import migration while the checkout still exists. Cleanup uses only code
 # already loaded here and in stash/shortcuts; it never imports from that path.
@@ -487,6 +489,9 @@ def guardian(owner):
     signal.signal(signal.SIGINT, stop)
     signal.signal(signal.SIGHUP, signal.SIG_IGN)
     keeper = LifecycleKeeper(owner=owner, emit=emit, notifier=notify_failure)
+    # This process is loaded from the updated checkout even when Quickshell
+    # retains an older service. Notification waits must never delay cleanup.
+    threading.Thread(target=check_on_start, args=(owner,), daemon=True).start()
     try:
         result = run_loop(sys.stdin.buffer, keeper, lambda: stopped[0])
         return int(result.get("state") == "error")

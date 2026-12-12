@@ -19,6 +19,7 @@ import time
 from desktop_test import desktop_test
 from live import ROOT, command, configure, h, shell, wait
 from native_session import NativeSession
+from settings_ui import EXPECTED_CHOICES
 from stash import CHOICES, DEFAULTS
 
 
@@ -157,6 +158,9 @@ def dropdown(session, key, value=None, click_option=False):
               h.read('cursorpos'), flush=True)
         raise
     popup = wait(lambda: choice(session, key)['popupRect'], 'Dropdown has no visible popup rectangle: '+key)
+    if key == 'floatingPreviewInteraction':
+        status = shell('status')
+        assert status.get('settingsUi') == [EXPECTED_CHOICES] * len(status['surfaces']), 'Running preview dropdowns have stale choices'
     assert contained(popup, session.surface()['usableArea']), ('Dropdown popup escaped the work area', key, popup)
     if value is None:
         session.keys('-k', 'Escape')

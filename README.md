@@ -52,9 +52,10 @@ and releases shortcuts. Updates and shell restarts retain the stash; preferences
 and positions survive removal. Occupied shortcuts stay inactive and report a
 conflict in Settings without replacing personal bindings.
 
-Older helper installations migrate automatically, backing up recognized legacy
-integrations and preserving customized files and personal overrides. If an old
-service remains loaded after an update, run `omarchy restart shell` once.
+After an update, Window Stash checks the running preview settings controls.
+If the shell still displays an older control, choose **Reload shell** in the
+notification or run `omarchy restart shell` later. Older helper installations
+migrate automatically, preserving customized files and backing up legacy integrations.
 
 ## Controls
 

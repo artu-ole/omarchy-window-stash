@@ -447,6 +447,19 @@ PanelWindow {
     }
     return rows
   }
+  function previewSettingChoices() {
+    var choices={}
+    settingItems().forEach(function(item) {
+      var row=item as SettingChoice
+      if (!row || ["floatingPreviewInteraction","floatingPreviewKeyboardFocus","floatingPreviewOverlap"].indexOf(row.modelData.key)<0) return
+      var popup=row.selector.boundedPopup
+      var list=popup ? popup.contentItem as ListView : null
+      if (list && list.model) choices[row.modelData.key]=list.model.map(function(option) {
+        return [row.selector.optionValue(option),row.selector.optionLabel(option)]
+      })
+    })
+    return choices
+  }
   function shortcutItems() {
     var rows=[]
     for(var index=0;index<shortcutRows.count;index++) {

@@ -1215,6 +1215,7 @@ Item {
     target: "window-stash"
     function status(): string {
       return JSON.stringify({loaded: true, windows: root.snapshot.windows.length,
+        settingsUi:root.surfaces.map(function(s) {return typeof s.previewSettingChoices==="function" ? s.previewSettingChoices() : null}),
         lifecycle:{ready:root.lifecycleReady,owner:root.lifecycleOwner,error:root.lifecycleError,detail:root.lifecycleFailureDetail,warnings:root.lifecycleWarnings},activeShortcuts:root.activeShortcuts,
         windowIds:root.snapshot.windows.map(function(w) { return w.id }),settings: root.snapshot.settings,
         reset:{confirming:root.resetConfirmation,busy:root.resetBusy,serial:root.resetSerial},
