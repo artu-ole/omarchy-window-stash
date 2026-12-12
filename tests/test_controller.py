@@ -1223,7 +1223,7 @@ assert(neighbor.size.x==1256 and neighbor.size.y==750)
             hoverPreview="off",livePreviewCompatibility="standard",previewSize="medium",previewPlacement="auto",previewTitles="shown",previewDelay=400,previewHideDelay=200,
             floatingPreviewSizing="free",floatingPreviewScale="100",floatingPreviewUpdate="hover",floatingPreviewResizeRate="realtime",floatingPreviewTitles="hidden",floatingPreviewFrame="hidden",floatingPreviewLock="unlocked",floatingPreviewOverlap="prevent",
             floatingPreviewInteraction="off",floatingPreviewInteractionResize="off",floatingPreviewActivation="explicit",floatingPreviewKeyboard="mouse",floatingPreviewKeyboardFocus="click",floatingPreviewInteractionFps="monitor",floatingPreviewControls="hover",floatingPreviewFullscreen="preview",
-            floatingPreviewExitShortcut="CTRL + ALT + Escape",
+            floatingPreviewExitShortcut="CTRL + ALT + Escape",floatingPreviewMonitor="focused",searchShortcut="SUPER + SHIFT + Z",
             minimizeShortcut="SUPER + D",restoreLastShortcut="SUPER + Z",restoreOldestShortcut="SUPER + ALT + Z"))
 
     def test_floating_previews_default_without_changing_existing_presentation_or_hover_settings(self):
@@ -1413,6 +1413,24 @@ assert(neighbor.size.x==1256 and neighbor.size.y==750)
                 self.assertEqual(result["positions"], positions)
                 self.assertEqual(self.stash.positions.read_bytes(), saved)
                 self.assertEqual(self.stash.config.read_bytes(), before)
+
+    def test_position_reset_requires_confirmation_and_preserves_preview_sizes(self):
+        self.settings(floatingPreviewMonitor="output:DP-1")
+        self.assertEqual(self.stash.settings()["floatingPreviewMonitor"], "output:DP-1")
+        prefs = self.stash.config.read_bytes()
+        stored = {"primary": {"dock:static:bottom": [1900, 0], "preview:app:test": [3, 5, 422, 1.8]},
+                  "second": {"folded-preview:window:a": [42, 13], "preview:window:a": [321, 240, 280]}}
+        atomic_json(self.stash.positions, stored)
+        with patch("stash.Stash", return_value=self.stash), patch("sys.stdout", new_callable=io.StringIO):
+            self.assertNotEqual(main(["reset-positions"]), 0)
+            self.assertEqual(json.loads(self.stash.positions.read_text()), stored)
+            self.assertEqual(main(["reset-positions", "--confirm"]), 0)
+        self.assertEqual(json.loads(self.stash.positions.read_text()), {
+            "primary": {"preview:app:test": [None, None, 422, 1.8]},
+            "second": {"preview:window:a": [None, None, 280]}})
+        self.assertEqual(self.stash.config.read_bytes(), prefs)
+        self.settings(floatingPreviewMonitor="output:<invalid>")
+        self.assertEqual(self.stash.settings()["floatingPreviewMonitor"], "focused")
 
     def test_static_edge_position_cli_restart_and_reset_preserve_saved_placements(self):
         expected = {"output-a": {"window:unchanged": [321, 234], "dock:floating": [450, 600]}}

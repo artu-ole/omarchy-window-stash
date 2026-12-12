@@ -9,6 +9,7 @@ var groups = {
         {key: "restoreDestination", label: "Restore windows to", values: ["current", "original"], labels: ["Current workspace", "Original workspace"]}
     ],
     placementRows: [
+        {key: "floatingPreviewMonitor", label: "Preview monitor", values: ["focused", "all"], labels: ["Focused monitor", "All monitors"]},
         {key: "dockSide", label: "Dock side", values: ["bottom", "top", "left", "right"], labels: ["Bottom", "Top", "Left", "Right"]},
         {key: "staticDockLock", label: "Dock position", values: ["locked", "unlocked"], labels: ["Locked", "Unlocked"]},
         {key: "floatingDirection", label: "Unfold direction", values: ["vertical", "horizontal"], labels: ["Vertical", "Horizontal"]},

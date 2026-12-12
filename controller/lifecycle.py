@@ -20,7 +20,7 @@ import time
 import uuid
 
 sys.dont_write_bytecode = True
-from stash import CHOICES, DEFAULTS, LOCAL_SHORTCUT_DEFAULTS, PLUGIN, PREFIX, Hyprland, Stash, atomic_json, lua, workspace_argument
+from stash import DEFAULTS, LOCAL_SHORTCUT_DEFAULTS, PLUGIN, PREFIX, Hyprland, Stash, atomic_json, lua, valid_choice, workspace_argument
 import shortcuts
 from settings_ui import check_on_start
 
@@ -59,8 +59,7 @@ def valid_preferences(value):
                 result[key] = shortcuts.normalize(item)
             except ValueError:
                 continue
-        elif key in CHOICES and ((not isinstance(CHOICES[key], range) or type(item) is int)
-                                and item in CHOICES[key]):
+        elif valid_choice(key, item):
             result[key] = item
     return result
 

@@ -1,6 +1,8 @@
 .pragma library
 
 var descriptions = {
+  floatingPreviewMonitor: "Show previews and folded icons on the focused monitor, on all monitors, or on one display. If that display disconnects, previews follow focus until it returns. Workspace filtering still applies.",
+  searchShortcut: "Search the whole stash by title or application. Use the arrow keys to select a window and Enter to restore it.",
   presentation: "Static dock puts icons along a screen edge. Floating icons move separately. Floating dock gathers them into a stack that opens on click. Floating previews show the windows themselves as miniatures.",
   scope: "Global shows the whole stash on every workspace. Current workspace shows only windows stashed from the active workspace on that monitor. Restore shortcuts and Close all use the same filter.",
   grouping: "One per window gives each window its own entry. One per app combines windows from the same app. Open the group to choose a window.",

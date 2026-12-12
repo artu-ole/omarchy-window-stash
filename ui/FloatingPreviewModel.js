@@ -171,11 +171,14 @@ function layout(groups, saved, drafts, area, options) {
   // Honour existing placements before assigning slots to new cards. An
   // arbitrarily placed saved card can consume several regular grid slots;
   // add an overflow page rather than overlap an inaccessible thumbnail.
-  var order=groups.map(function(group,index) {var key="preview:"+group.key;return {group:group,index:index,saved:!!(drafts[key] || saved[key])}})
+  var order=groups.map(function(group,index) {
+    var key="preview:"+group.key,value=drafts[key] || saved[key]
+    return {group:group,index:index,saved:!!value && Number.isFinite(value[0]) && Number.isFinite(value[1])}
+  })
   order.sort(function(a,b) {return Number(b.saved)-Number(a.saved) || a.index-b.index})
   order.forEach(function(entry) {
     var group=entry.group,key="preview:"+group.key,d=sizes[key],value=drafts[key] || saved[key],slot=available[entry.index%capacity]
-    var preferred=position({x:value && value.length>=2 ? value[0] : slot.x,y:value && value.length>=2 ? value[1] : slot.y,width:d.width,height:d.height},area),p=null,pageIndex=0
+    var preferred=position({x:entry.saved ? value[0] : slot.x,y:entry.saved ? value[1] : slot.y,width:d.width,height:d.height},area),p=null,pageIndex=0
     for(;pageIndex<packed.length;pageIndex++) {
       if(options.overlap!==true && packed[pageIndex].length>=capacity) continue
       // Only a user-positioned card may cover another. A new card still

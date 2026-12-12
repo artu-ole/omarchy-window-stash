@@ -148,12 +148,22 @@ def main():
         t.resting();m=open_menu(t.icon(own_key))
         assert 'workspace' in t.action('closeAll')['text'].lower()
         t.click(t.action('closeAll')['rect'])
+        wait(lambda:any(a['id']=='cancel' for a in t.menu()['actions']), 'Close-all skipped confirmation')
+        t.click(t.action('cancel')['rect'])
+        assert h.client(a) and h.client(b), 'Cancelling close-all closed a window'
+        t.click(t.action('restoreAll')['rect'])
+        wait(lambda:h.client(a)['workspace']['id']==t.workspace,'Restore all missed this workspace')
+        assert h.client(b)['workspace']['name'].startswith('special:'), 'Restore all escaped workspace scope'
+        ra=t.park(a);t.resting();open_menu(t.icon(own_key))
+        t.click(t.action('closeAll')['rect'])
+        t.click(t.action('confirmCloseAll')['rect'])
         wait(lambda:not h.client(a),'Workspace close-all did not close target')
         assert h.client(b) and h.client(under),'Workspace close-all escaped its scope'
         configure('scope','global');t.resting();m=open_menu(t.icon('window:'+str(rb.get('stableId') or rb['id'])))
         assert 'workspace' not in t.action('closeAll')['text'].lower()
         if not t.baseline:
-            t.click(t.action('closeAll')['rect']);wait(lambda:not h.client(b),'Global UI close-all did not close eligible stash')
+            t.click(t.action('closeAll')['rect']);t.click(t.action('confirmCloseAll')['rect'])
+            wait(lambda:not h.client(b),'Global UI close-all did not close eligible stash')
         else:dismiss()
         print('PASS visibility-dependent close-all labels and workspace scope; isolated backend suite covers global closure safely',flush=True)
         # A close action from a chooser row must not leave the picker over a Save prompt.

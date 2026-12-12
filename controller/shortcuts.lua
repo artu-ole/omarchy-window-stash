@@ -17,8 +17,9 @@ local actions = {
   minimizeShortcut = { "minimize", "Window Stash: minimize focused window", "minimizeAt" },
   restoreLastShortcut = { "restore-last", "Window Stash: restore last minimized", "restoreLast" },
   restoreOldestShortcut = { "restore-oldest", "Window Stash: restore oldest minimized", "restoreOldest" },
+  searchShortcut = { "search", "Window Stash: search stashed windows", "all" },
 }
-local order = { "minimizeShortcut", "restoreLastShortcut", "restoreOldestShortcut" }
+local order = { "minimizeShortcut", "restoreLastShortcut", "restoreOldestShortcut", "searchShortcut" }
 local shell = 'omarchy-shell window-stash '
 local function coordinate(value)
   return type(value) == 'number' and value >= -1000000 and value <= 1000000
@@ -82,6 +83,7 @@ function manager.apply(values, command, owner)
   local ok, message = pcall(function()
     for _, key in ipairs(order) do
       local chord = values[key]
+      if key == 'searchShortcut' and chord == nil then chord = '' end -- older loaders
       assert(type(chord) == 'string', 'Missing shortcut value')
       if chord ~= '' then
         local action = actions[key]

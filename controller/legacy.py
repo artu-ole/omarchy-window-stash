@@ -64,7 +64,7 @@ def binding_block(text, binary, target):
         comments[len(lines)]=pending_comments
         pending_comments=[]
         lines.append(line)
-    imported = {key: '' for key in shortcuts.DEFAULT_SHORTCUTS}
+    imported = {key: '' for key in shortcuts.DEFAULT_SHORTCUTS if key != 'searchShortcut'}
     calls, overrides, loader = [], [], None
     try:
         for position,line in enumerate(lines):

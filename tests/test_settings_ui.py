@@ -23,6 +23,9 @@ class SettingsUiTests(unittest.TestCase):
         self.assertEqual(result(), "stale")  # Fresh service, cached surface on one screen.
         state["settingsUi"][1] = settings_ui.EXPECTED_CHOICES
         self.assertEqual(result(), "current")
+        for surface in state["surfaces"]:
+            surface["settingControls"] = []
+        self.assertEqual(result(), "current")
         for key, value in (("ready", False), ("owner", "replacement")):
             with patch.dict(state["lifecycle"], {key: value}):
                 self.assertEqual(result(), "waiting")

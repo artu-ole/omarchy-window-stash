@@ -38,6 +38,7 @@ DEFAULTS = dict(presentation="floating", scope="global", restoreDestination="cur
                 hoverPreview="off", livePreviewCompatibility="standard", previewSize="medium", previewPlacement="auto", previewTitles="shown", previewDelay=400, previewHideDelay=200,
                 floatingPreviewSizing="free", floatingPreviewScale="100", floatingPreviewUpdate="hover", floatingPreviewResizeRate="realtime",
                 floatingPreviewTitles="hidden", floatingPreviewFrame="hidden", floatingPreviewLock="unlocked",floatingPreviewOverlap="prevent",
+                floatingPreviewMonitor="focused",
                 floatingPreviewInteraction="off", floatingPreviewActivation="explicit", floatingPreviewKeyboard="mouse", floatingPreviewKeyboardFocus="click",
                 floatingPreviewInteractionFps="monitor", floatingPreviewControls="hover", floatingPreviewFullscreen="preview", floatingPreviewInteractionResize="off")
 DEFAULTS.update(shortcuts.DEFAULT_SHORTCUTS)
@@ -57,9 +58,16 @@ CHOICES = dict(presentation=("dock", "bubbles", "floating", "previews"), scope=(
                floatingPreviewScale=("50", "75", "100", "125", "150", "175", "200", "250", "300"),
                floatingPreviewUpdate=("still", "hover", "live"), floatingPreviewTitles=("shown", "hidden"),
                floatingPreviewFrame=("shown", "hidden"), floatingPreviewLock=("locked", "unlocked"), floatingPreviewOverlap=("prevent", "allow"),
+               floatingPreviewMonitor=("focused", "all"),
                floatingPreviewInteraction=("off", "on", "always"), floatingPreviewActivation=("explicit", "ignore", "click"),
                floatingPreviewKeyboard=("mouse", "click"), floatingPreviewKeyboardFocus=("click", "hover"), floatingPreviewInteractionFps=("monitor", "30", "60", "uncapped"),
                floatingPreviewControls=("hover", "always"), floatingPreviewFullscreen=("preview", "desktop"), floatingPreviewInteractionResize=("off", "on"))
+
+
+def valid_choice(key, value):
+    if key == 'floatingPreviewMonitor' and isinstance(value, str) and re.fullmatch(r'output:[a-zA-Z0-9_.-]{1,128}', value):
+        return True
+    return key in CHOICES and (not isinstance(CHOICES[key], range) or type(value) is int) and value in CHOICES[key]
 
 
 def lua(value):
@@ -172,7 +180,7 @@ def preview_fold_ids(value):
 
 def forward_shortcut(action, hypr=None):
     """Ask the live shell to interpret one shortcut before acquiring any locks."""
-    methods = {'restore-last': 'restoreLast', 'restore-oldest': 'restoreOldest'}
+    methods = {'restore-last': 'restoreLast', 'restore-oldest': 'restoreOldest', 'search': 'all'}
     arguments = ['omarchy-shell', 'window-stash']
     if action == 'minimize':
         point = (hypr or Hyprland()).read('cursorpos')
@@ -560,8 +568,7 @@ class Stash:
     def settings(self):
         config = read_json(self.config, {})
         entry = next((p for p in config.get("plugins", []) if p.get("id") == PLUGIN), {})
-        result={k: entry.get(k) if (not isinstance(CHOICES[k], range) or type(entry.get(k)) is int)
-                and entry.get(k) in CHOICES[k] else v for k, v in DEFAULTS.items()
+        result={k: entry[k] if valid_choice(k, entry.get(k)) else v for k, v in DEFAULTS.items()
                 if k not in shortcuts.DEFAULT_SHORTCUTS and k not in LOCAL_SHORTCUT_DEFAULTS}
         result.update(shortcuts.settings(entry))
         for key, default in LOCAL_SHORTCUT_DEFAULTS.items():
@@ -1111,6 +1118,17 @@ end''' % (lua("address:"+address), lua(destination), lua(column_width), lua(widt
         atomic_json(self.positions, positions)
         return positions
 
+    def reset_positions(self):
+        # A preview can keep its dimensions without claiming a particular slot.
+        positions = {}
+        for monitor, entries in read_json(self.positions, {}).items():
+            sizes = {key: [None, None, *point[2:]] for key, point in entries.items()
+                     if key.startswith("preview:") and isinstance(point, list) and len(point) >= 3}
+            if sizes:
+                positions[monitor] = sizes
+        atomic_json(self.positions, positions)
+        return positions
+
     def listing(self):
         clients, monitors, workspaces = self.snapshot()
         self.reconcile(clients)
@@ -1288,6 +1306,8 @@ def main(argv=None):
     minimize = sub.add_parser("minimize", help="Stash the focused window")
     minimize.add_argument("--address")
     minimize.add_argument("--shortcut", action="store_true", help=argparse.SUPPRESS)
+    search = sub.add_parser("search", help="Search all stashed windows")
+    search.add_argument("--shortcut", action="store_true", help=argparse.SUPPRESS)
     for action in ("restore", "restore-last", "restore-oldest", "restore-all", "activate"):
         p = sub.add_parser(action)
         if action in ("restore", "activate"): p.add_argument("id")
@@ -1313,6 +1333,8 @@ def main(argv=None):
     sub.add_parser("shortcuts-sync",help="Synchronize managed shortcuts with saved settings")
     reset = sub.add_parser("reset-settings",help="Reset all plugin preferences and shortcuts")
     reset.add_argument("--confirm",action="store_true",help="Confirm resetting all Window Stash settings")
+    positions = sub.add_parser("reset-positions", help="Reset dock, icon and preview positions on every monitor")
+    positions.add_argument("--confirm", action="store_true")
     pos = sub.add_parser("position")
     pos.add_argument("monitor")
     pos.add_argument("key")
@@ -1340,7 +1362,7 @@ def main(argv=None):
     rebase.add_argument("new", type=int)
     args = parser.parse_args(argv)
     try:
-        if getattr(args, 'shortcut', False):
+        if args.command == 'search' or getattr(args, 'shortcut', False):
             if (getattr(args, 'address', None) is not None or getattr(args, 'to', None) is not None
                     or getattr(args, 'monitor', None) is not None or getattr(args, 'workspace', None) is not None
                     or getattr(args, 'stage', False)):
@@ -1395,6 +1417,10 @@ def main(argv=None):
             elif args.command == "close": result=stash.close(args.ids,args.monitor,args.workspace)
             elif args.command == "close-all": result=stash.close_all(args.monitor,args.workspace)
             elif args.command == "rebase": result=stash.rebase(args.old,args.new)
+            elif args.command == "reset-positions":
+                if not args.confirm:
+                    raise ValueError("Resetting positions requires --confirm")
+                result = dict(ok=True, action="positions-reset", positions=stash.reset_positions())
             elif args.command in ("position", "preview-position"):
                 point = [args.x, args.y]
                 if args.command == "preview-position":

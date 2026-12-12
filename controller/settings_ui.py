@@ -25,11 +25,14 @@ def ui_state(owner):
     surfaces = status.get("surfaces") or []
     if life.get("owner") != owner or not life.get("ready") or not surfaces:
         return "waiting"
-    if not all(surface.get("settingControls") for surface in surfaces):
+    # A closed settings panel omits its hit rectangles. Its popup models
+    # remain available for the startup check.
+    choices = status.get("settingsUi")
+    if not (choices and all(choices)) and not all(surface.get("settingControls") for surface in surfaces):
         return "waiting"
     # Older services have no settingsUi field. Checking the actual popup models
     # also catches a fresh service with one or more cached StashSurface objects.
-    return "current" if status.get("settingsUi") == [EXPECTED_CHOICES] * len(surfaces) else "stale"
+    return "current" if choices == [EXPECTED_CHOICES] * len(surfaces) else "stale"
 
 
 def check_on_start(owner):

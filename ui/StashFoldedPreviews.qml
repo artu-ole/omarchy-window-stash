@@ -61,7 +61,7 @@ Item {
     var origin=origins[icon.groupKey]
     if(!origin) {
       var preview=savedPositions["preview:"+icon.groupKey.slice("folded-preview:".length)]
-      if(preview && preview.length>=3 && icon.group.windows.length) {
+      if(preview && Number.isFinite(preview[0]) && preview.length>=3 && icon.group.windows.length) {
         var size=Geometry.dimensions(preview[2],icon.group.windows[0],area,config.floatingPreviewTitles==="shown",config.floatingPreviewFrame==="shown",Geometry.savedAspect(preview))
         origin={x:preview[0],y:preview[1],width:size.width,height:size.height}
       }
@@ -132,6 +132,11 @@ Item {
     target:folded.stash
     ignoreUnknownSignals:true
     function onSnapshotChanged() {placement.restart()}
+    function onPositionsReset() {
+      folded.drafts={}
+      folded.iconList().forEach(icon=>icon.unregisterBody())
+      placement.restart()
+    }
     function onPendingCloseIdsChanged() {placement.restart()}
   }
   Timer {id:placement;interval:0;onTriggered:folded.arrange()}

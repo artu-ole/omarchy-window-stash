@@ -116,6 +116,9 @@ PanelWindow {
   readonly property bool bubbleMode: config.presentation === "bubbles"
   readonly property bool floatingMode: (config.presentation || "floating") === "floating"
   readonly property bool previewMode: config.presentation === "previews"
+  property bool previewOutput:true
+  readonly property bool previewHeld:floatingPreviews.held
+  onPreviewHeldChanged:if(!previewHeld) Qt.callLater(stash.updatePreviewOutput)
   readonly property var previewDropTargets:previewMode && !dialogOpen && !contextMenuOpen ? floatingPreviews.dropScene() : []
   readonly property bool floatingDockOpen:floatingDock.open
   readonly property bool floatingPreviewsExpanded:floatingPreviews.expanded
@@ -316,6 +319,16 @@ PanelWindow {
     function onDialogScreenChanged() { modelDelay.restart() }
     function onDialogWindowsChanged() { modelDelay.restart() }
     function onDialogQueryChanged() { modelDelay.restart() }
+    function onPositionsReset() {
+      staticPlacement.drafts={}
+      floatingDock.pendingPosition=null;floatingDock.schedulePlacement(true)
+      surface.bubbleDrafts={}
+      for(let i=0;i<bubbles.count;i++) bubbles.itemAt(i).unregisterBody()
+      for(let i=0;i<bubbles.count;i++) {
+        const icon=bubbles.itemAt(i)
+        icon.initialized=false;icon.registerBody();icon.initialized=true
+      }
+    }
     function onResetConfirmationChanged() {
       if (!surface.dialogOpen || surface.renderDialogKind!=="settings") return
       var previousY=surface.settingsFormContentY
@@ -326,7 +339,7 @@ PanelWindow {
           : Math.max(0,Math.min(previousY,settingsViewport.contentHeight-settingsViewport.height))
         surface.settingsScrollRestoring=false
         if (surface.stash.resetConfirmation) resetCancel.forceActiveFocus()
-        else if (!surface.stash.resetBusy) resetRequest.forceActiveFocus()
+        else if (!surface.stash.resetBusy) (surface.stash.resetPositionsOnly ? positionRequest : resetRequest).forceActiveFocus()
         else dialog.forceActiveFocus()
         settingsFocusDelay.restart()
       })
@@ -409,6 +422,7 @@ PanelWindow {
     }
     if (within(item,resetCancel)) { result.key="reset-settings";result.part="cancel" }
     else if (within(item,resetConfirm)) { result.key="reset-settings";result.part="confirm" }
+    else if (within(item,positionRequest)) { result.key="reset-positions";result.part="request" }
     else if (within(item,resetRequest)) { result.key="reset-settings";result.part="request" }
     else if (within(item,bridgeReloadButton)) { result.key="preview-support";result.part="reload" }
     else if (within(item,bridgeLaterButton)) { result.key="preview-support";result.part="later" }
@@ -566,7 +580,18 @@ PanelWindow {
         var current=surface.config[settingRow.modelData.key]
         return passiveClickWithoutInput && current==="click" ? "explicit" : current
       }
-      options:settingRow.modelData.values.map(function(value,i) { return {value:value,label:settingRow.modelData.labels[i]} }).filter(function(option) {return !passiveClickWithoutInput || option.value!=="click"})
+      options:{
+        const row=settingRow.modelData
+        const choices=row.values.map((value,i)=>({value:value,label:row.labels[i]}))
+        if(row.key==="floatingPreviewMonitor") {
+          surface.stash.snapshot.monitors.forEach(function(m) {
+            if(/^[a-zA-Z0-9_.-]{1,128}$/.test(m.name)) choices.push({value:"output:"+m.name,label:m.name})
+          })
+          const current=selectedValue()
+          if(current && !choices.some(option=>option.value===current)) choices.push({value:current,label:current.slice(7)+" (offline)"})
+        }
+        return choices.filter(option=>!passiveClickWithoutInput || option.value!=="click")
+      }
       Component.onCompleted:value=selectedValue()
       Connections {
         target:surface
@@ -680,8 +705,11 @@ PanelWindow {
       if (b) (b.retiring ? exiting : points).push({key:b.group.key, x:b.x, y:b.y, width:b.width, height:b.height,
         shape:b.iconShape, radius:b.hitRadius,animating:b.positionAnimating,held:b.positionHeld,appearance:b.appearance()})
     }
+    // Closed settings carry no usable hit targets. Omit their per-output
+    // geometry so a multi-monitor status reply stays within Qt's IPC buffer.
+    const showSettings=renderDialogKind==="settings"
     var controls = [],openHelpRect=null
-    var rows=settingItems()
+    var rows=showSettings ? settingItems() : []
     for (var j=0;j<rows.length;j++) {
       var row=rows[j] as SettingChoice
       if (row && row.visible && row.modelData.key===settingsHelpKey) openHelpRect=itemRect(row.helpDescription)
@@ -699,13 +727,13 @@ PanelWindow {
         knobSize:opacityRow.slider.knobSize,dragging:opacityRow.slider.dragging})
     }
     var shortcutControls=[]
-    var shortcutFields=shortcutItems()
+    var shortcutFields=showSettings ? shortcutItems() : []
     for (var n=0;n<shortcutFields.length;n++) {
       var shortcut=shortcutFields[n]
       if (shortcut && shortcut.visible && shortcut.settingKey===settingsHelpKey) openHelpRect=itemRect(shortcut.helpDescription)
       if (shortcut) shortcutControls.push(Object.assign({helpButton:itemRect(shortcut.helpButton),section:"shortcuts",visible:shortcut.visible},shortcut.details(surface.contentItem)))
     }
-    var numericControls=[],numericItems=numberItems(),focusDetails=settingsFocusDetails()
+    var numericControls=[],numericItems=showSettings ? numberItems() : [],focusDetails=settingsFocusDetails()
     for (var q=0;q<numericItems.length;q++) {
       var number=numericItems[q] as SettingNumber
       if (number && number.visible && number.modelData.key===settingsHelpKey) openHelpRect=itemRect(number.helpDescription)
@@ -748,7 +776,7 @@ PanelWindow {
         laterRect:itemRect(bridgeLaterButton),laterVisible:bridgeLaterButton.visible,busy:stash.bridgeReloadBusy},
       reset:{confirming:stash.resetConfirmation,busy:stash.resetBusy,serial:stash.resetSerial,
         requestEnabled:resetRequest.enabled,confirmEnabled:resetConfirm.enabled,
-        requestRect:itemRect(resetRequest),cancelRect:itemRect(resetCancel),confirmRect:itemRect(resetConfirm),confirmationRect:itemRect(resetPane)},
+        requestRect:itemRect(resetRequest),positionRect:itemRect(positionRequest),cancelRect:itemRect(resetCancel),confirmRect:itemRect(resetConfirm),confirmationRect:itemRect(resetPane)},
       opacityControls:opacityControls,numberControls:numericControls,
       cornerControl:{visible:radiusRow.visible,value:radiusRow.numberField.value,rect:itemRect(radiusRow.numberField.field)},
       floatingDock:floatingDock.details(),
@@ -1147,9 +1175,9 @@ PanelWindow {
     monitor:surface.monitor
     savedPositions:surface.stash.snapshot.positions[Model.staticDockMonitorKey(surface.monitor || ({name:surface.screen.name}))] || ({})
     groups:surface.groups
-    active:surface.previewMode && surface.groups.length>0
+    active:surface.previewMode && surface.previewOutput && surface.groups.length>0
     blocked:surface.stash.contextOpen || surface.stash.dialogKind!==""
-    captureAllowed:surface.stash.captureAllowedFor(surface.screen.name)
+    captureAllowed:surface.previewOutput && surface.stash.captureAllowedFor(surface.screen.name)
     onInputChanged:surface.refreshInputMask()
   }
 
@@ -1273,7 +1301,7 @@ PanelWindow {
       DialogHeading {
         id:settingsHeading
         visible:dialog.settingsMode
-        title:surface.stash.resetConfirmation ? "Reset settings?" : "Window Stash settings"
+        title:surface.stash.resetConfirmation ? (surface.stash.resetPositionsOnly ? "Reset positions?" : "Reset settings?") : "Window Stash settings"
       }
       Ui.PanelSeparator { visible:dialog.settingsMode; Layout.fillWidth:true; foreground:surface.popupColors.text }
       SettingDropdown {
@@ -1431,7 +1459,7 @@ PanelWindow {
                 Ui.PanelSeparator { Layout.fillWidth:true; foreground:surface.popupColors.text }
                 GridLayout {
                   Layout.minimumWidth:0
-                  columns:settingsBody.width<allStashed.implicitWidth+resetRequest.implicitWidth+surface.metrics.sm ? 1 : 2
+                  columns:settingsBody.width<allStashed.implicitWidth+resetRequest.implicitWidth+positionRequest.implicitWidth+2*surface.metrics.sm ? 1 : 3
                   rowSpacing:surface.metrics.sm; columnSpacing:surface.metrics.sm
                   Layout.alignment:Qt.AlignLeft
                   StashButton {
@@ -1441,6 +1469,15 @@ PanelWindow {
                     foreground:surface.popupColors.text
                     animations:surface.animations; animationSpeed:surface.animationSpeed
                     onClicked:surface.stash.allWindows(surface.screen.name)
+                  }
+                  StashButton {
+                    id:positionRequest
+                    enabled:resetRequest.enabled
+                    text:"Reset positions";focusable:true;bordered:true
+                    Layout.maximumWidth:settingsBody.width
+                    foreground:surface.popupColors.text
+                    animations:surface.animations;animationSpeed:surface.animationSpeed
+                    onClicked:surface.stash.askResetSettings(true)
                   }
                   StashButton {
                     id:resetRequest
@@ -1511,7 +1548,8 @@ PanelWindow {
                   id:shortcutRows
                   model:[{key:"minimizeShortcut",label:"Minimize window"},
                     {key:"restoreLastShortcut",label:"Restore newest"},
-                    {key:"restoreOldestShortcut",label:"Restore oldest"}]
+                    {key:"restoreOldestShortcut",label:"Restore oldest"},
+                    {key:"searchShortcut",label:"Search stashed windows"}]
                   delegate:StashShortcutField {
                     required property var modelData
                     readonly property string canonicalDefault:(surface.stash.snapshot.shortcutDefaults || {})[modelData.key] || ""
@@ -1546,7 +1584,9 @@ PanelWindow {
               spacing:surface.metrics.rowGap
               Text {
                 Layout.fillWidth:true; Layout.minimumWidth:0
-                text:"Reset all Window Stash settings to their defaults, including keyboard shortcuts? Stashed windows and saved icon positions will be kept."
+                text:surface.stash.resetPositionsOnly
+                  ? "Reset dock, icon and preview positions on all monitors? Your windows, preview sizes, proportions and settings will be kept."
+                  : "Reset all Window Stash settings to their defaults, including keyboard shortcuts? Stashed windows and saved positions will be kept."
                 textFormat:Text.PlainText
                 wrapMode:Text.Wrap
                 color:surface.popupColors.text
@@ -1569,8 +1609,8 @@ PanelWindow {
                 }
                 StashButton {
                   id:resetConfirm
-                  text:settingsBody.width<Style.space(220) ? "Reset" : "Reset to defaults"
-                  tooltipText:"Reset to defaults"; focusable:true
+                  text:settingsBody.width<Style.space(220) ? "Reset" : tooltipText
+                  tooltipText:surface.stash.resetPositionsOnly ? "Reset positions" : "Reset to defaults";focusable:true
                   Layout.minimumWidth:0; Layout.fillWidth:resetActions.columns===1
                   enabled:!surface.stash.settingsBusy
                   animations:surface.animations; animationSpeed:surface.animationSpeed

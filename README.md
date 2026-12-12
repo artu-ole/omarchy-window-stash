@@ -63,8 +63,9 @@ migrate automatically, preserving customized files and backing up legacy integra
 |---|---|
 | Super+D | Minimize the focused window; over a floating preview, fold it into an icon. |
 | Super+Z / Super+Alt+Z | Restore newest / oldest eligible window. Folded previews unfold first. |
+| Super+Shift+Z | Search all stashed windows, including windows from other workspaces. |
 | Click | Restore a window or expand a group/stack. Floating previews follow their click and interaction settings. |
-| Right-click | Window/app menu, Settings, recovery and Close all. During interaction, use **Manage**. |
+| Right-click | Window/app menu, Settings, recovery, Restore all and Close all. During interaction, use **Manage**. |
 | Middle-click / title × | Close represented stashed windows; title × requires titles enabled. Interactive content receives application input. |
 | Drag | Move floating items or an unlocked static dock. Preview sides change proportions; corners scale proportionally; Super+corners reshape freely. |
 | Left-drag the preview toolbar | Move an unlocked preview from anywhere on the toolbar, including its buttons. A click still runs the button's action. |
@@ -96,7 +97,7 @@ collapses an explanation of its options.
 
 | Page | Controls |
 |---|---|
-| General | Display mode, workspace visibility, grouping, restore destination and reset to defaults. |
+| General | Display mode, workspace visibility, grouping, restore destination, Reset positions and Reset to defaults. |
 | Layout | Dock position, edge snapping, drag behavior, preview overlap and resizing. |
 | Appearance | Icon size and shape, frames, opacity and animations. |
 | Previews | Hover thumbnails, floating preview updates and rendering support. |
@@ -104,6 +105,10 @@ collapses an explanation of its options.
 | Shortcuts | Minimize, restore newest or oldest, and release preview focus. |
 
 Settings apply immediately. For shortcuts, press Enter or choose **Apply**.
+**Reset positions** clears dock, icon and preview placement on all displays.
+It preserves preview sizes, proportions, shortcuts and other settings.
+**Restore all** uses your restore destination. Both bulk actions respect workspace
+visibility. **Close all** asks for confirmation and excludes newly stashed windows.
 **General → Reset to defaults** asks for confirmation and preserves stashed
 windows and positions. Preferences live under `community.window-stash` in
 `$XDG_CONFIG_HOME/omarchy/shell.json`. The same keys work through shell IPC.
@@ -118,7 +123,7 @@ omarchy-shell window-stash configure sizePreset 150
 | Key | Default | Options / meaning |
 |---|---|---|
 | `presentation` | `floating` | `dock` (Static dock), `floating` (Floating dock), `bubbles` (Floating icons), `previews` (Floating previews) |
-| `scope` | `global` | `global`: shared across monitors; `workspace`: filter by original workspace, including restore shortcuts and Close all |
+| `scope` | `global` | `global` shows all entries. `workspace` filters by original workspace, including restore shortcuts and bulk actions |
 | `restoreDestination` | `current` | `current`, `original` |
 | `grouping` | `window` | `window`, `app`; groups show a count badge |
 | `dockSide` | `bottom` | `bottom`, `top`, `left`, `right` |
@@ -169,6 +174,7 @@ Zoom is available in Manual and Always, and on free, unlocked view-only previews
 
 | Key | Default | Options / meaning |
 |---|---|---|
+| `floatingPreviewMonitor` | `focused` | Follow the focused monitor, use `output:DP-1` (replace DP-1 with a connected output name) to pin previews, or use `all` for one copy per monitor. Offline pins fall back to focus. |
 | `floatingPreviewSizing` | `free` | `free`: drag to resize; `preset`: scale dropdown |
 | `floatingPreviewScale` | `100` | Same nine percentage presets; 100% is 280 logical px wide, bounded by screen area |
 | `floatingPreviewUpdate` | `hover` | `still`: snapshot; `hover`: live on hover; `live`: always live |
@@ -296,6 +302,7 @@ headers; after a compositor upgrade, restart the session to run the matching bui
 | `minimizeShortcut` | `SUPER + D` |
 | `restoreLastShortcut` | `SUPER + Z` |
 | `restoreOldestShortcut` | `SUPER + ALT + Z` |
+| `searchShortcut` | `SUPER + SHIFT + Z` |
 
 Type a chord such as `SUPER + SHIFT + Z` and press Enter to save it. Use **×**
 to disable a shortcut or **↺** to reset it. An empty value also disables it.

@@ -16,14 +16,15 @@ import tempfile
 
 PLUGIN = "community.window-stash"
 DEFAULT_SHORTCUTS = {"minimizeShortcut": "SUPER + D", "restoreLastShortcut": "SUPER + Z",
-                     "restoreOldestShortcut": "SUPER + ALT + Z"}
+                     "restoreOldestShortcut": "SUPER + ALT + Z", "searchShortcut": "SUPER + SHIFT + Z"}
 MANAGER = "_community_window_stash_shortcuts"
 MANAGER_VERSION = 4
 OWNER_CHANGED = "Shortcut owner changed"
 RELOAD_RETRIES = 2
 ACTIONS = {"minimizeShortcut": ("minimize", "Window Stash: minimize focused window"),
            "restoreLastShortcut": ("restore-last", "Window Stash: restore last minimized"),
-           "restoreOldestShortcut": ("restore-oldest", "Window Stash: restore oldest minimized")}
+           "restoreOldestShortcut": ("restore-oldest", "Window Stash: restore oldest minimized"),
+           "searchShortcut": ("search", "Window Stash: search stashed windows")}
 MODIFIERS = {"SUPER": 64, "CTRL": 4, "ALT": 8, "SHIFT": 1}
 MODIFIER_ALIASES = {"SUPER": "SUPER", "WIN": "SUPER", "META": "SUPER", "LOGO": "SUPER", "MOD4": "SUPER",
                     "CTRL": "CTRL", "CONTROL": "CTRL", "ALT": "ALT", "MOD1": "ALT", "SHIFT": "SHIFT"}

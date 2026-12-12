@@ -30,10 +30,13 @@ Ui.BorderSurface {
   readonly property bool unfoldAvailable:stash.snapshot.settings.presentation==="previews"
     && targets.length>0 && targets.every(function(window) {return window.previewFolded===true}) && !targetBusy
   readonly property bool proportionsResetAvailable:!targetBusy && typeof host.canResetPreviewProportions==="function" && host.canResetPreviewProportions(stash.contextGroup)
-  readonly property var buttons:(unfoldAvailable ? [unfoldButton] : []).concat([hereButton,originalButton]).concat(interactionAvailable ? [interactButton] : [])
-    .concat(proportionsResetAvailable ? [proportionsResetButton] : []).concat([closeButton,allButton,closeAllButton,settingsButton])
-  readonly property var actionIds:(unfoldAvailable ? ["unfold-preview"] : []).concat(["here","original"]).concat(interactionAvailable ? ["interact"] : [])
-    .concat(proportionsResetAvailable ? ["reset-preview-proportions"] : []).concat(["close","all","closeAll","settings"])
+  property string page:"main"
+  property var closeIds:[]
+  readonly property bool inWorkspace:stash.snapshot.settings.scope==="workspace"
+  readonly property var buttons:actionIds.map(action=>content.children.find(button=>button.objectName===action))
+  readonly property var actionIds:page==="confirm" ? ["cancel","confirmCloseAll"]
+    : (unfoldAvailable ? ["unfold-preview"] : []).concat(["here","original"]).concat(interactionAvailable ? ["interact"] : [])
+    .concat(proportionsResetAvailable ? ["reset-preview-proportions"] : []).concat(["close","all","restoreAll","closeAll","settings"])
   property int currentIndex:0
   property int frames:0
   property bool openingRightClickPending:false
@@ -60,7 +63,9 @@ Ui.BorderSurface {
   onWidthChanged:inputChanged()
   onHeightChanged:inputChanged()
   onOpenedChanged:if (opened) initialize()
+  function showPage(name) {page=name;currentIndex=0;viewport.contentY=0;repairSelection()}
   function initialize() {
+    page="main";closeIds=[]
     frames=0; currentIndex=0; viewport.contentY=0; openingRightClickPending=true
     repairSelection()
     Qt.callLater(function() { if (menu.opened) menu.forceActiveFocus() })
@@ -136,6 +141,14 @@ Ui.BorderSurface {
       if (!menu.containsPoint(x,y)) menu.stash.closeContext()
     }
   }
+  component MenuAction:StashButton {
+    visible:menu.actionIds.includes(objectName)
+    animations:menu.animations;animationSpeed:menu.animationSpeed
+    foreground:menu.menuColors.text
+    Layout.fillWidth:true;leftAlign:true
+    hasCursor:menu.actionIds[menu.currentIndex]===objectName
+    onHovered:function(value) {if(value && enabled) menu.currentIndex=menu.actionIds.indexOf(objectName)}
+  }
   // Card padding is part of this menu; surrounding content keeps its normal mask.
   MouseArea { anchors.fill:parent; acceptedButtons:Qt.AllButtons }
   Flickable {
@@ -155,7 +168,8 @@ Ui.BorderSurface {
       spacing:menu.metrics.xxs
       Text {
         id:caption
-        text:menu.stash.contextGroup ? (menu.stash.contextGroup.title || menu.stash.contextGroup.app || "Stashed window") : "Stashed window"
+        text:menu.page==="confirm" ? "Close "+menu.closeIds.length+" stashed "+(menu.closeIds.length===1 ? "window" : "windows")+"?"
+          : menu.stash.contextGroup ? (menu.stash.contextGroup.title || menu.stash.contextGroup.app || "Stashed window") : "Stashed window"
         textFormat:Text.PlainText
         color:menu.menuColors.text
         font.family:menu.fonts.family
@@ -166,84 +180,66 @@ Ui.BorderSurface {
         Layout.rightMargin:menu.metrics.controlPaddingX
         Layout.bottomMargin:menu.metrics.xxs
       }
-      StashButton {
-        id:unfoldButton
-        visible:menu.unfoldAvailable
+      MenuAction {
+        objectName:"unfold-preview"
         text:menu.targets.length>1 ? "Show previews" : "Show preview"
-        enabled:visible
-        animations:menu.animations; animationSpeed:menu.animationSpeed; foreground:menu.menuColors.text
-        Layout.fillWidth:true; leftAlign:true; hasCursor:menu.buttons[menu.currentIndex]===unfoldButton
-        onHovered:function(value) { if(value && enabled) menu.currentIndex=menu.buttons.indexOf(unfoldButton) }
         onClicked:menu.stash.unfoldContextPreviews()
       }
-      StashButton {
-        id:hereButton
-        text:"Restore here"; enabled:menu.targets.length>0 && !menu.targetBusy
-        animations:menu.animations; animationSpeed:menu.animationSpeed; foreground:menu.menuColors.text
-        Layout.fillWidth:true; leftAlign:true; hasCursor:menu.buttons[menu.currentIndex]===hereButton
-        onHovered:function(value) { if (value && enabled) menu.currentIndex=menu.buttons.indexOf(hereButton) }
+      MenuAction {
+        objectName:"here";text:"Restore here";enabled:menu.targets.length>0 && !menu.targetBusy
         onClicked:menu.stash.restoreContext("current")
       }
-      StashButton {
-        id:originalButton
-        text:"Restore to original workspace"; enabled:menu.targets.length>0 && !menu.targetBusy
-        animations:menu.animations; animationSpeed:menu.animationSpeed; foreground:menu.menuColors.text
-        Layout.fillWidth:true; leftAlign:true; hasCursor:menu.buttons[menu.currentIndex]===originalButton
-        onHovered:function(value) { if (value && enabled) menu.currentIndex=menu.buttons.indexOf(originalButton) }
+      MenuAction {
+        objectName:"original";text:"Restore to original workspace";enabled:menu.targets.length>0 && !menu.targetBusy
         onClicked:menu.stash.restoreContext("original")
       }
-      StashButton {
-        id:interactButton
-        visible:menu.interactionAvailable
-        text:"Interact with window";enabled:menu.interactionAvailable
-        animations:menu.animations;animationSpeed:menu.animationSpeed;foreground:menu.menuColors.text
-        Layout.fillWidth:true;leftAlign:true;hasCursor:menu.buttons[menu.currentIndex]===interactButton
-        onHovered:function(value) {if(value && enabled) menu.currentIndex=menu.buttons.indexOf(interactButton)}
+      MenuAction {
+        objectName:"interact";text:"Interact with window"
         onClicked:menu.stash.interactContext()
       }
-      StashButton {
-        id:proportionsResetButton
-        visible:menu.proportionsResetAvailable
-        text:"Reset preview proportions";enabled:menu.proportionsResetAvailable
-        animations:menu.animations;animationSpeed:menu.animationSpeed;foreground:menu.menuColors.text
-        Layout.fillWidth:true;leftAlign:true;hasCursor:menu.buttons[menu.currentIndex]===proportionsResetButton
-        onHovered:function(value) {if(value && enabled) menu.currentIndex=menu.buttons.indexOf(proportionsResetButton)}
+      MenuAction {
+        objectName:"reset-preview-proportions";text:"Reset preview proportions"
         onClicked:menu.stash.resetPreviewProportionsContext()
       }
-      StashButton {
-        id:closeButton
+      MenuAction {
+        objectName:"close"
         text:menu.targetBusy ? "Closing…" : menu.stash.contextIds.length>1 ? "Close stashed windows ("+menu.targets.length+")" : "Close window"
         enabled:menu.targets.length>0 && !menu.targetBusy
-        animations:menu.animations; animationSpeed:menu.animationSpeed; foreground:menu.menuColors.text
-        Layout.fillWidth:true; leftAlign:true; hasCursor:menu.buttons[menu.currentIndex]===closeButton
-        onHovered:function(value) { if (value && enabled) menu.currentIndex=menu.buttons.indexOf(closeButton) }
         onClicked:menu.stash.closeContextWindows()
       }
-      Ui.PanelSeparator { id:separator; foreground:menu.menuColors.text; Layout.fillWidth:true; Layout.topMargin:menu.metrics.xxs; Layout.bottomMargin:menu.metrics.xxs }
-      StashButton {
-        id:allButton
-        text:"All stashed windows…"; enabled:menu.stash.snapshot.windows.length>0
-        animations:menu.animations; animationSpeed:menu.animationSpeed; foreground:menu.menuColors.text
-        Layout.fillWidth:true; leftAlign:true; hasCursor:menu.buttons[menu.currentIndex]===allButton
-        onHovered:function(value) { if (value && enabled) menu.currentIndex=menu.buttons.indexOf(allButton) }
+      Ui.PanelSeparator {
+        id:separator;visible:menu.page==="main";foreground:menu.menuColors.text
+        Layout.fillWidth:true;Layout.topMargin:menu.metrics.xxs;Layout.bottomMargin:menu.metrics.xxs
+      }
+      MenuAction {
+        objectName:"all";text:"All stashed windows…";enabled:menu.stash.snapshot.windows.length>0
         onClicked:menu.stash.allWindows(menu.screenName)
       }
-      StashButton {
-        id:closeAllButton
-        text:(menu.stash.snapshot.settings.scope==="workspace" ? "Close all in this workspace (" : "Close all stashed windows (")+menu.eligible.length+")"
+      MenuAction {
+        objectName:"restoreAll";text:(menu.inWorkspace ? "Restore all in this workspace (" : "Restore all stashed windows (")+menu.eligible.length+")"
         enabled:menu.eligible.length>0 && !menu.allBusy
-        animations:menu.animations; animationSpeed:menu.animationSpeed; foreground:menu.menuColors.text
-        Layout.fillWidth:true; leftAlign:true; hasCursor:menu.buttons[menu.currentIndex]===closeAllButton
-        onHovered:function(value) { if (value && enabled) menu.currentIndex=menu.buttons.indexOf(closeAllButton) }
-        onClicked:menu.stash.closeContextAll()
+        onClicked:menu.stash.restoreContextAll()
       }
-      StashButton {
-        id:settingsButton
-        text:"Settings…"
-        animations:menu.animations; animationSpeed:menu.animationSpeed; foreground:menu.menuColors.text
-        Layout.fillWidth:true; leftAlign:true; hasCursor:menu.buttons[menu.currentIndex]===settingsButton
-        onHovered:function(value) { if (value && enabled) menu.currentIndex=menu.buttons.indexOf(settingsButton) }
+      MenuAction {
+        objectName:"closeAll";text:(menu.inWorkspace ? "Close all in this workspace (" : "Close all stashed windows (")+menu.eligible.length+")…"
+        enabled:menu.eligible.length>0 && !menu.allBusy
+        onClicked: {
+          menu.closeIds=menu.eligible.filter(w=>!menu.stash.pendingCloseIds[w.id]).map(w=>w.id)
+          menu.showPage("confirm")
+        }
+      }
+      MenuAction {
+        objectName:"settings";text:"Settings…"
         onClicked:menu.stash.openDialog("settings",menu.screenName,[],null)
+      }
+      MenuAction {
+        objectName:"cancel";text:"Cancel"
+        onClicked:menu.showPage("main")
+      }
+      MenuAction {
+        objectName:"confirmCloseAll";text:"Close all";foreground:Commons.Color.urgent
+        enabled:menu.closeIds.length>0 && !menu.allBusy
+        onClicked:menu.stash.closeContextAll(menu.closeIds)
       }
     }
   }

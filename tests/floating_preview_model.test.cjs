@@ -14,6 +14,14 @@ function bounded(rect,area) {
 const overlaps=(a,b)=>a.x<b.x+b.width-1e-6 && a.x+a.width>b.x+1e-6 && a.y<b.y+b.height-1e-6 && a.y+a.height>b.y+1e-6
 const record={id:'a',size:[640,420]}
 const area={x:12,y:26,width:1280,height:774}
+// Reset positions retains the size and shape, with no preferred x/y.
+{
+  const place=saved=>geometry.layout([{key:'a',windows:[record]}],saved,{},area,{edges:false}).cards['preview:a']
+  const reset=place({'preview:a':[null,null,360,1.8]})
+  assert.equal(reset.width,360)
+  assert.equal(reset.aspectOverride,1.8)
+  assert.ok(reset.x>area.x || reset.y>area.y)
+}
 // Empty icon presentations retain the same nominal grid capacity, including
 // the single-row edge case, without placing any thumbnails.
 for (const [width,height,free,edges] of [[1920,1080,25228,658],[100,1,12,12],[1,1,1,1]]) {

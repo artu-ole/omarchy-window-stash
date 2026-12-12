@@ -98,17 +98,18 @@ class ShortcutTests(unittest.TestCase):
     def test_legacy_defaults_and_explicit_disabled_are_preserved(self):
         self.assertEqual(shortcuts.DEFAULT_SHORTCUTS,
                          {'minimizeShortcut': 'SUPER + D', 'restoreLastShortcut': 'SUPER + Z',
-                          'restoreOldestShortcut': 'SUPER + ALT + Z'})
+                          'restoreOldestShortcut': 'SUPER + ALT + Z', 'searchShortcut': 'SUPER + SHIFT + Z'})
         self.assertEqual(shortcuts.settings({}), shortcuts.DEFAULT_SHORTCUTS)
         self.assertEqual(shortcuts.settings({'minimizeShortcut': '', 'restoreLastShortcut': 'ctrl+z',
                                              'restoreOldestShortcut': False}),
                          {'minimizeShortcut': '', 'restoreLastShortcut': 'CTRL + Z',
-                          'restoreOldestShortcut': shortcuts.DEFAULT_SHORTCUTS['restoreOldestShortcut']})
+                          'restoreOldestShortcut': shortcuts.DEFAULT_SHORTCUTS['restoreOldestShortcut'],
+                          'searchShortcut': 'SUPER + SHIFT + Z'})
         disabled = dict.fromkeys(shortcuts.DEFAULT_SHORTCUTS, '')
         self.assertEqual(shortcuts.settings(disabled), disabled)
         previous = {'minimizeShortcut': 'SUPER + ALT + A', 'restoreLastShortcut': 'SUPER + ALT + Z',
                     'restoreOldestShortcut': ''}
-        self.assertEqual(shortcuts.settings(previous), previous)
+        self.assertEqual(shortcuts.settings(previous), dict(previous, searchShortcut='SUPER + SHIFT + Z'))
         self.assertEqual(shortcuts.settings({'minimizeShortcut': None})['minimizeShortcut'], shortcuts.DEFAULT_SHORTCUTS['minimizeShortcut'])
         self.assertEqual(shortcuts.settings({'minimizeShortcut': 'SUPER + A', 'restoreLastShortcut': 'SUPER + Z'}),
                          dict(shortcuts.DEFAULT_SHORTCUTS,minimizeShortcut='SUPER + A',restoreLastShortcut='SUPER + Z'))

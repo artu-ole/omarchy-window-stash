@@ -586,6 +586,10 @@ Item {
       if(group) previews.raiseGroup(group.key)
     }
     function onSnapshotChanged() {previews.scheduleLayout()}
+    function onPositionsReset() {
+      previews.foldOrigins={};previews.drafts={};previews.pendingDrafts={}
+      previews.page=0;previews.scheduleLayout()
+    }
     function onPreviewInteractionRequestChanged() {previews.scheduleLayout()}
     function onPreviewInteractionPendingRequestChanged() {previews.scheduleLayout()}
   }

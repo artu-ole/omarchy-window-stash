@@ -21,7 +21,7 @@ Item {
   property string lifecycleFailureDetail: ""
   property var lifecycleWarnings: []
   property var activeShortcuts: ({})
-  property var snapshot: ({windows: [], monitors: [], settings: {presentation: "floating", scope: "global", grouping: "window", restoreDestination: "current", iconShape: "auto", sizePreset:"100", floatingDirection: "vertical", floatingAnimation:"arc", dragMotion:"physics", dockSide: "bottom", staticDockLock:"locked", floatingPlacement:"edges", dockCorners:"theme", dockCornerRadius:12, iconFrame:"hidden", dockFrame:"hidden", animations:"full", animationSpeed:"normal", dockOpacity:100, iconOpacity:100, hoverPreview:"off", livePreviewCompatibility:"standard", previewSize:"medium", previewPlacement:"auto", previewTitles:"shown", previewDelay:400, previewHideDelay:200, floatingPreviewSizing:"free", floatingPreviewScale:"100", floatingPreviewUpdate:"hover", floatingPreviewResizeRate:"realtime", floatingPreviewTitles:"hidden", floatingPreviewFrame:"hidden", floatingPreviewLock:"unlocked", floatingPreviewOverlap:"prevent", floatingPreviewInteraction:"off", floatingPreviewActivation:"explicit", floatingPreviewKeyboard:"mouse", floatingPreviewKeyboardFocus:"click", floatingPreviewInteractionFps:"monitor", floatingPreviewControls:"hover", floatingPreviewFullscreen:"preview", floatingPreviewInteractionResize:"off", floatingPreviewExitShortcut:"CTRL + ALT + Escape"}, positions: {}})
+  property var snapshot: ({windows: [], monitors: [], settings: {presentation: "floating", scope: "global", grouping: "window", restoreDestination: "current", iconShape: "auto", sizePreset:"100", floatingDirection: "vertical", floatingAnimation:"arc", dragMotion:"physics", dockSide: "bottom", staticDockLock:"locked", floatingPlacement:"edges", dockCorners:"theme", dockCornerRadius:12, iconFrame:"hidden", dockFrame:"hidden", animations:"full", animationSpeed:"normal", dockOpacity:100, iconOpacity:100, hoverPreview:"off", livePreviewCompatibility:"standard", previewSize:"medium", previewPlacement:"auto", previewTitles:"shown", previewDelay:400, previewHideDelay:200, floatingPreviewMonitor:"focused", floatingPreviewSizing:"free", floatingPreviewScale:"100", floatingPreviewUpdate:"hover", floatingPreviewResizeRate:"realtime", floatingPreviewTitles:"hidden", floatingPreviewFrame:"hidden", floatingPreviewLock:"unlocked", floatingPreviewOverlap:"prevent", floatingPreviewInteraction:"off", floatingPreviewActivation:"explicit", floatingPreviewKeyboard:"mouse", floatingPreviewKeyboardFocus:"click", floatingPreviewInteractionFps:"monitor", floatingPreviewControls:"hover", floatingPreviewFullscreen:"preview", floatingPreviewInteractionResize:"off", floatingPreviewExitShortcut:"CTRL + ALT + Escape"}, positions: {}})
   property var queue: []
   property bool pendingRefresh: false
   property string lastError: ""
@@ -33,6 +33,19 @@ Item {
   property var dialogGroup: null
   property string dialogDestination: ""
   property var surfaces: []
+  readonly property string desiredPreviewOutput: {
+    const choice=snapshot.settings.floatingPreviewMonitor || "focused"
+    if(choice==="all") return ""
+    const pinned=snapshot.monitors.find(m=>"output:"+m.name===choice)
+    if(pinned) return pinned.name
+    return focusedScreen()
+  }
+  // Keep the grab on its original surface until the physical gesture ends.
+  property string previewOutput:""
+  function updatePreviewOutput() {
+    if(!surfaces.some(s=>s.previewHeld)) previewOutput=desiredPreviewOutput
+  }
+  onDesiredPreviewOutputChanged:Qt.callLater(updatePreviewOutput)
   property var pressedPointerButtons: ({})
   readonly property bool pointerButtonHeld:Object.keys(pressedPointerButtons).length>0
   property bool pointerKnown:false
@@ -115,13 +128,14 @@ Item {
   property var pendingCloseIds:({})
   property var runningArgs:[]
   property bool closeNotified:false
-  readonly property var shortcutKeys:["minimizeShortcut","restoreLastShortcut","restoreOldestShortcut"]
+  readonly property var shortcutKeys:["minimizeShortcut","restoreLastShortcut","restoreOldestShortcut","searchShortcut"]
   readonly property bool shortcutsBusy:(worker.running && ["shortcut","interaction-exit-shortcut"].indexOf(runningArgs[0])>=0)
     || queue.some(function(args) { return ["shortcut","interaction-exit-shortcut"].indexOf(args[0])>=0 })
   readonly property string shortcutStamp:JSON.stringify(shortcutKeys.map(function(key) { return snapshot.settings[key] }))
   property var deferredSettings:[]
   property string shortcutSyncError:""
   property bool resetConfirmation:false
+  property bool resetPositionsOnly:false
   property bool resetting:false
   property int resetSerial:0
   readonly property bool resetBusy:resetting || (worker.running && runningArgs[0]==="reset-settings")
@@ -134,6 +148,7 @@ Item {
   signal pointerMoved(real x,real y)
   signal shortcutConfigured(string key,string value)
   signal settingsReset()
+  signal positionsReset()
   Timer { id:shortcutSyncDelay; interval:0; onTriggered:root.syncShortcuts() }
   function syncShortcuts() {
     if (lifecycle.running && lifecycleReady) lifecycle.write(JSON.stringify({action:"sync"})+"\n")
@@ -986,9 +1001,16 @@ Item {
     var windows=contextWindows(),name=contextScreen,workspace=contextWorkspace
     closeContext(); closeDialog(); closeWindows(windows,name,workspace)
   }
-  function closeContextAll() {
-    var windows=scopeWindows(contextScreen,contextWorkspace),name=contextScreen,workspace=contextWorkspace
+  function closeContextAll(ids) {
+    var windows=scopeWindows(contextScreen,contextWorkspace).filter(w=>ids.includes(w.id)),name=contextScreen,workspace=contextWorkspace
     closeContext(); closeDialog(); closeWindows(windows,name,workspace)
+  }
+  function restoreContextAll() {
+    const name=contextScreen,workspace=contextWorkspace,destination=snapshot.settings.restoreDestination
+    const windows=scopeWindows(name,workspace).filter(w=>!pendingCloseIds[w.id])
+    closeContext();closeDialog()
+    // Reuse the checked single-window restore. Leave the newest entry on top.
+    windows.reverse().forEach(w=>enqueue(["restore",w.id,"--to",destination,"--monitor",name,"--workspace",String(workspace)]))
   }
   function interactContext() {
     var windows=contextWindows(),name=contextScreen
@@ -1040,8 +1062,8 @@ Item {
       runningArgs.slice(1).forEach(function(id) {delete foldPending[id]})
       pendingPreviewFoldIds=foldPending;pendingRefresh=true
     }
-    if (runningArgs[0]==="reset-settings") {
-      if (resetting && !lastError) lastError="Could not confirm the settings reset"
+    if (runningArgs[0]==="reset-settings" || runningArgs[0]==="reset-positions") {
+      if (resetting && !lastError) lastError="Could not confirm the reset"
       resetting=false; pendingRefresh=true
     }
     Qt.callLater(pump)
@@ -1062,14 +1084,18 @@ Item {
     if(kind==="settings") checkBridgeSupport()
   }
   function closeDialog() { resetConfirmation=false; dialogKind = ""; dialogGroup = null; dialogQuery = "" }
-  function askResetSettings() {
+  function askResetSettings(positionsOnly) {
     if (dialogKind!=="settings" || settingsBusy || deferredSettings.length) return
-    lastError=""; resetConfirmation=true
+    lastError=""; resetPositionsOnly=positionsOnly===true;resetConfirmation=true
   }
   function cancelResetSettings() { resetConfirmation=false }
   function resetSettings() {
     if (dialogKind!=="settings" || !resetConfirmation || settingsBusy || deferredSettings.length) return
     resetConfirmation=false; resetting=true; resetSerial++
+    if(resetPositionsOnly) {
+      enqueue(["reset-positions","--confirm"])
+      return
+    }
     deferredSettings=[]; lastError=""; shortcutSyncError=""
     enqueue(["reset-settings","--confirm"])
   }
@@ -1140,6 +1166,7 @@ Item {
     options.hoverPreview=["off","still","live"]; options.livePreviewCompatibility=["standard","enhanced"]; options.previewSize=["small","medium","large"]
     options.previewPlacement=["auto","above","below","left","right"]; options.previewTitles=["shown","hidden"]
     options.floatingPreviewSizing=["free","preset"]; options.floatingPreviewScale=options.sizePreset
+    options.floatingPreviewMonitor=["focused","all"].concat(snapshot.monitors.filter(m=>/^[a-zA-Z0-9_.-]{1,128}$/.test(m.name)).map(m=>"output:"+m.name))
     options.floatingPreviewUpdate=["still","hover","live"]; options.floatingPreviewTitles=["shown","hidden"]
     options.floatingPreviewResizeRate=["immediate","realtime","balanced","efficient","release"]
     options.floatingPreviewFrame=["shown","hidden"]; options.floatingPreviewLock=["locked","unlocked"]; options.floatingPreviewOverlap=["prevent","allow"]
@@ -1188,6 +1215,8 @@ Item {
   }
   function allWindows(name) { openDialog("picker", name, snapshot.windows, null) }
   function focusedScreen() {
+    const current=Hyprland.focusedMonitor?.name
+    if(current && screenMonitor(current)) return current
     for (var i = 0; i < snapshot.monitors.length; i++)
       if (snapshot.monitors[i].focused) return snapshot.monitors[i].name
     return snapshot.monitors.length ? snapshot.monitors[0].name : ""
@@ -1238,6 +1267,11 @@ Item {
               settings[result.key]=result.binding; next.settings=settings; root.snapshot=next
               root.checkpointPreferences()
               root.shortcutConfigured(result.key,result.binding)
+            }
+            if (root.runningArgs[0]==="reset-positions" && result.action==="positions-reset" && result.positions) {
+              root.snapshot=Object.assign({},root.snapshot,{positions:result.positions})
+              root.resetting=false
+              root.positionsReset()
             }
             if (root.runningArgs[0]==="reset-settings" && result.action==="settings-reset" && result.settings) {
               var resetSnapshot=Object.assign({},root.snapshot)
@@ -1298,7 +1332,13 @@ Item {
   }
   Variants {
     model: Quickshell.screens
-    delegate: StashSurface { required property var modelData; screen: modelData; stash: root }
+    delegate: StashSurface {
+      required property var modelData
+      screen:modelData
+      stash:root
+      // Showing a PanelWindow can re-emit its screen change during this binding.
+      previewOutput:!root.previewOutput || root.previewOutput===modelData.name
+    }
   }
   IpcHandler {
     target: "window-stash"

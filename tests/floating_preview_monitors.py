@@ -143,9 +143,14 @@ def pointer_motion(session, primary, records):
             time.sleep(.012)
         held = card(session, records[2])
         assert held['held'] and held['x'] > target['x']+50, 'Physics drag did not follow the pointer'
+        # A three-output IPC round trip can exceed the flick sampling window.
+        # Finish the stroke without blocking on another status request.
+        for step in (6, 7):
+            session.move(x+step*18, y)
+            time.sleep(.012)
     finally:
         session.pointer.button(False)
-    wait(lambda: card(session, records[2])['x'] > held['x']+10, 'Flick released without carrying momentum', timeout=3)
+    wait(lambda: card(session, records[2])['x'] > target['x']+7*18+10, 'Flick released without carrying momentum', timeout=3)
     settled(session)
     value = ready(session, records[2])
     bounded(session, value)
@@ -216,6 +221,15 @@ def main():
                                   app='org.windowstash.FloatingMonitor'+str(index), workspace=session.workspace+index)
             records.append(park(session, address))
         wanted = {record['id'] for record in records}
+        def only(output):
+            return all(visible_ids(m['name']) == (wanted if m['name'] == output['name'] else set()) for m in monitors)
+        configure('floatingPreviewMonitor', 'focused')
+        wait(lambda: only(monitors[-1]), 'Focused previews were duplicated')
+        h.dispatch('focus', monitor=primary['name'])
+        wait(lambda: only(primary), 'Previews did not follow monitor focus')
+        configure('floatingPreviewMonitor', 'output:'+monitors[1]['name'])
+        wait(lambda: only(monitors[1]), 'Pinning did not move previews to one output')
+        configure('floatingPreviewMonitor', 'all')
         wait(lambda: all(visible_ids(monitor['name']) == wanted for monitor in monitors),
              'The shared stash did not appear on all three outputs')
         save_all_cards(session, monitors, records)

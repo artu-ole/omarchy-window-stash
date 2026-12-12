@@ -234,7 +234,7 @@ class ShortcutForwardingTests(unittest.TestCase):
         return code, json.loads(output.getvalue())
 
     def test_managed_shortcuts_forward_before_constructing_or_locking_stash(self):
-        for action, method in (('minimize', 'minimizeAt'), ('restore-last', 'restoreLast'), ('restore-oldest', 'restoreOldest')):
+        for action, method in (('minimize', 'minimizeAt'), ('restore-last', 'restoreLast'), ('restore-oldest', 'restoreOldest'), ('search', 'all')):
             with self.subTest(action=action), patch('stash.Stash') as stash, patch('stash.Hyprland') as hypr, \
                     patch('stash.subprocess.run', return_value=subprocess.CompletedProcess([], 0, '', '')) as invoke:
                 hypr.return_value.read.return_value = dict(x=-1500.25, y=400.5)

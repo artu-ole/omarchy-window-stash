@@ -15,7 +15,7 @@ from shortcuts import DEFAULT_SHORTCUTS, normalize
 from stash import SPECIAL
 
 
-KEYS = ('minimizeShortcut', 'restoreLastShortcut', 'restoreOldestShortcut')
+KEYS = tuple(DEFAULT_SHORTCUTS)
 MODIFIERS = (('SUPER', 64, 'logo'), ('CTRL', 4, 'ctrl'), ('ALT', 8, 'alt'), ('SHIFT', 1, 'shift'))
 OLDEST_DESCRIPTION = 'Window Stash: restore oldest minimized'
 
@@ -191,7 +191,7 @@ def main():
         saved(session, KEYS[2], '')
         edit(session, KEYS[2], oldest, enter=True)
         saved(session, KEYS[2], oldest)
-        assert len(active_signature()) == 3, 'Shortcut edits left duplicate enabled handles'
+        assert len(active_signature()) == sum(map(bool, shell('status')['activeShortcuts'].values())), 'Shortcut edits left duplicate enabled handles'
         shell('dismiss')
         wait(lambda: not session.surface()['dialog']['rendered'], 'Settings did not dismiss')
         print('PASS native shortcut edits, normalization, Return/Apply, clear/default and non-destructive conflict rejection', flush=True)
@@ -216,6 +216,13 @@ def main():
                 wait(lambda: h.client(address)['workspace']['name'] == SPECIAL, 'Minimize did not finish')
                 session.touch('window:'+str(record.get('stableId') or record['id']))
                 session.touch('app:'+record['app'].lower()); session.touch('dock:floating')
+            search = shell('status')['activeShortcuts'].get('searchShortcut')
+            if search:
+                trigger(session, search)
+                wait(lambda: shell('status')['dialog'] == 'picker' and session.surface()['pickerCount'] >= 3,
+                     'Search shortcut did not open the all-windows picker on the focused display')
+                session.keys('-k', 'Escape')
+                wait(lambda: not session.surface()['dialog']['rendered'], 'Search did not dismiss')
             trigger(session, oldest)
             wait(lambda: record_for(addresses[0]) is None, 'FIFO shortcut did not restore the oldest window')
             restored(addresses[0], geometry[addresses[0]])
@@ -242,7 +249,7 @@ def main():
             trigger(session, newest)
             wait(lambda: record_for(addresses[0]) is None, 'Newest shortcut did not recover the final fixture')
             restored(addresses[0], geometry[addresses[0]])
-            assert len(active_signature()) == 2, 'Disabled FIFO left an enabled historical handle'
+            assert len(active_signature()) == sum(map(bool, shell('status')['activeShortcuts'].values())), 'Disabled FIFO left an enabled historical handle'
             print('PASS rebind disables only the previous chord and blank FIFO disables its action', flush=True)
         finally:
             h.eval('hl.config({input={resolve_binds_by_sym='+matching+'}})')

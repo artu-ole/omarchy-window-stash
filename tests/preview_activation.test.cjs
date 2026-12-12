@@ -11,7 +11,7 @@ assert(begin >= 0 && end > begin);
 const id = 'a'.repeat(32);
 const other = 'b'.repeat(32);
 let calls;
-const model = vm.createContext({});
+const model = vm.createContext({Hyprland:{}});
 vm.runInContext(source.slice(begin, end), model);
 for (const [name, boundary] of [['focusedScreen', '  Timer {'], ['screenMonitor', '  function invocationWorkspace(']]) {
   const start = source.indexOf('  function ' + name + '(');
