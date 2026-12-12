@@ -30,16 +30,20 @@ struct Timer {
 auto interactionTimer = std::make_shared<Timer>();
 Clock::time_point interactionDeadline;
 Clock::duration interactionInterval;
+struct Vector2D { double x, y; };
 struct Monitor {
     float m_refreshRate;
     int requests = 0;
     bool m_dpmsStatus = true;
+    Vector2D m_transformedSize{1920,1080};
     void scheduleFrame(int = 0) { ++requests; }
 };
 using PHLMONITOR = std::shared_ptr<Monitor>;
 bool operator==(const std::weak_ptr<Monitor>& a, const PHLMONITOR& b) { return a.lock() == b; }
-struct Window { std::weak_ptr<Monitor> m_monitor; };
+struct Window { std::weak_ptr<Monitor> m_monitor; bool parked = true, tagged = true; };
 using PHLWINDOW = std::shared_ptr<Window>;
+bool privateWindow(const PHLWINDOW& window) { return window && window->parked; }
+bool stashTagged(const PHLWINDOW& window) { return window->tagged; }
 namespace Time { using steady_tp = Clock::time_point; }
 constexpr auto FRAME_TIME = 66666666ns;
 namespace State {
@@ -57,7 +61,10 @@ namespace Screenshare {
 using Listener = std::function<void(PHLMONITOR)>;
 struct Render {
     struct IHyprRenderer {};
-    struct CRenderContext { bool m_renderingSnapshot = false, m_blockSurfaceFeedback = false; };
+    struct CRenderContext {
+        bool m_renderingSnapshot = false, m_blockSurfaceFeedback = false;
+        struct { Vector2D fbSize{1920,1080}; bool noSimplify = false; } m_data;
+    };
     struct SWindowRenderPresentation { bool workspaceScene = false; };
     using eRenderPassMode = int;
     std::shared_ptr<Listener> listen(Listener fn) { return std::make_shared<Listener>(fn); }
@@ -132,6 +139,26 @@ int main() {
     assert(!snapshot && !scene);
     render(window, true);
     assert(snapshot && scene && !context.m_renderingSnapshot);
+    assert(!context.m_data.noSimplify);
+    // Exported pixels beyond either output edge must survive the later pass,
+    // including when the preview holds no application input.
+    auto other = std::make_shared<Window>();
+    for (Vector2D size : {Vector2D{1921,1080}, Vector2D{1920,1081}, Vector2D{2646,1936}}) {
+        context.m_data.fbSize = size;
+        render(other, false);
+        assert(!context.m_data.noSimplify);
+        other->parked = false;
+        render(other, true);
+        assert(!context.m_data.noSimplify);
+        other->parked = true;
+        other->tagged = false;
+        render(other, true);
+        assert(!context.m_data.noSimplify);
+        other->tagged = true;
+        render(other, true);
+        assert(context.m_data.noSimplify && !snapshot && !scene);
+        context = {};
+    }
     assert(interaction->lastCapture == Clock::time);
     interaction->lastSynthetic = Clock::time;
     presentInteraction(slow, interactionInterval);
@@ -185,7 +212,7 @@ class FramePacingTests(unittest.TestCase):
     def test_deadlines_render_events_and_release(self):
         src = Path(__file__).resolve().parents[1] / 'native/preview.cpp'
         rates = re.search(r'^enum class FrameRate \{[^}]+\};', src.read_text(), re.M)[0]
-        functions = (('void', 'renderWindow'), ('Clock::duration', 'framePeriod'), ('Clock::time_point', 'captureDeadline'),
+        functions = (('bool', 'oversizedCapture'), ('void', 'renderWindow'), ('Clock::duration', 'framePeriod'), ('Clock::time_point', 'captureDeadline'),
                      ('void', 'presentInteraction'), ('void', 'scheduleInteractionFrames'))
         scheduler = ''.join(production_function(result, name) for result, name in functions)
         with tempfile.TemporaryDirectory(prefix='stash-pacing-') as tmp:

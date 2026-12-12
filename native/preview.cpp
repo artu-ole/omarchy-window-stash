@@ -386,7 +386,7 @@ void cancelPreviewDrag();
 void cancelSourceDrag(const std::string& id);
 bool consumeDragActivation(const PHLWINDOW& candidate, bool explicitFocus);
 void synchronize();
-SourceGeometry sourceGeometryDetails(const Identity& identity, bool snapZoom = false);
+SourceGeometry sourceGeometryDetails(const Identity& identity, bool snapResize = false);
 bool superClickSurfaceValid(const SP<CWLSurfaceResource>& surface);
 
 bool currentOwner(const std::string& owner) {
@@ -3004,7 +3004,7 @@ Identity readIdentity(lua_State* state, int table) {
     return identity;
 }
 
-SourceGeometry sourceGeometryDetails(const Identity& identity, bool snapZoom) {
+SourceGeometry sourceGeometryDetails(const Identity& identity, bool snapResize) {
     SourceGeometry result;
     const auto window = identity.window.lock();
     if (!window || !sameWindow(identity, window.get(), true)) {
@@ -3027,9 +3027,9 @@ SourceGeometry sourceGeometryDetails(const Identity& identity, bool snapZoom) {
     if (!result.reason.empty())
         return result;
 
-    // The preview frame stays fixed. Finish only the parked window's size
-    // animation, then still require the app to commit the new dimensions.
-    if (snapZoom && !interaction && !endingInteraction)
+    // Finish only the parked window's animation. The app must still commit
+    // the new dimensions before input resumes.
+    if (snapResize && !interaction && !endingInteraction)
         window->sizeAnimation()->warp();
 
     const auto root = window->wlSurface() ? window->wlSurface()->resource() : nullptr;
@@ -3910,6 +3910,13 @@ CFunctionHook* optionalHook(const std::string& name, const std::string& demangle
     return hook;
 }
 
+// The render pass normally clips damage to the output, even when the
+// standalone export framebuffer is larger than that output.
+bool oversizedCapture(const PHLWINDOW& window, const PHLMONITOR& monitor, const Vector2D& buffer) {
+    return monitor && (buffer.x > monitor->m_transformedSize.x || buffer.y > monitor->m_transformedSize.y)
+        && privateWindow(window) && stashTagged(window);
+}
+
 #if STASH_HYPRLAND_057
 void renderWindow(Render::IHyprRenderer* renderer, Render::CRenderContext& context, PHLWINDOW window, PHLMONITOR monitor,
                   const Render::SWindowRenderPresentation& presentation, const Time::steady_tp& time, bool decorate,
@@ -3919,6 +3926,10 @@ void renderWindow(Render::IHyprRenderer* renderer, Render::CRenderContext& conte
         bool previous = flag;
         ~SnapshotScope() { flag = previous; }
     } scope{context.m_renderingSnapshot};
+    // The pass runs after this hook returns. Hyprland resets this context
+    // after each frame, so ordinary output rendering keeps its optimizations.
+    if (standalone && oversizedCapture(window, monitor, context.m_data.fbSize))
+        context.m_data.noSimplify = true;
     // Workspace-scene selection includes mapped, non-inert popups even when
     // their window is hidden. Scope that choice to the interactive capture.
     auto capture = presentation;
@@ -3935,6 +3946,15 @@ void renderWindow(Render::IHyprRenderer* renderer, Render::CRenderContext& conte
                                                               decorate, mode, ignorePosition, standalone);
 }
 #else
+// 0.56 reuses render data across frames. Keep the opt-out on this pass alone.
+struct FullCapturePass final : IPassElement {
+    bool needsLiveBlur() override { return false; }
+    bool needsPrecomputeBlur() override { return false; }
+    bool disableSimplification() override { return true; }
+    const char* passName() override { return "Window Stash capture"; }
+    ePassElementType type() override { return EK_CUSTOM; }
+};
+
 bool popupVisible(const Desktop::View::CPopup* popup) {
     if (captureWindow && popupsSupported && leased(captureWindow) && BridgeView::mappedPopup(popup) && popup->getMonitor()
         && popup->getT1Owner() == captureWindow->wlSurface())
@@ -3949,6 +3969,8 @@ void renderWindow(Render::IHyprRenderer* renderer, PHLWINDOW window, PHLMONITOR 
         CWindow* previous;
         ~CaptureScope() { captureWindow = previous; }
     } scope{captureWindow};
+    if (standalone && oversizedCapture(window, monitor, renderer->m_renderData.fbSize))
+        renderer->m_renderPass.add(makeUnique<FullCapturePass>());
     if (standalone && popupsSupported && interaction && sameWindow(interaction->identity, window.get(), true)) {
         captureWindow = window.get();
         if (interaction->monitor == monitor && !renderer->m_bBlockSurfaceFeedback)
