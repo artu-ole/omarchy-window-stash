@@ -11,13 +11,14 @@ import subprocess
 import tempfile
 import time
 import uuid
+from urllib.parse import unquote
 
 from live import command, configure, h, shell, wait
 from bridge import BridgeManager
 from desktop_test import desktop_test
 from floating_preview_aspect import pause_captures
 from floating_previews import card, park, seed
-from interactive_apps import page_state, spawn
+from interactive_apps import spawn
 from interactive_previews import active, start, stopped
 from native_session import NativeSession
 from preview import API, PreviewBridge
@@ -92,6 +93,7 @@ class BraveProbe:
         self.session=session
         self.directory=Path(directory)
         self.title='Window Stash offline DND '+uuid.uuid4().hex[:8]
+        self.log=self.directory/'brave.stderr'
         self.record=None
         self.page=self.directory/'brave-dnd.html'
         self.page.write_text('''<!doctype html><meta charset="utf-8"><style>
@@ -103,11 +105,12 @@ class BraveProbe:
 </style><div id="source" draggable="true">Drag this tile</div><div id="drop">Drop text or local files here</div>
 <input type="file" id="file" multiple><div id="summary"></div><script>
 const title=__TITLE__;
+document.title=title;
 const state={ready:true,dragstarts:0,dragenters:0,dragovers:0,drops:0,dragends:0,lastText:'',lastFiles:[],lastTypes:[],lastContents:[],inputFiles:[],events:[]};
 function rect(id){const r=document.getElementById(id).getBoundingClientRect();return {x:r.x,y:r.y,width:r.width,height:r.height,cx:r.x+r.width/2,cy:r.y+r.height/2};}
 function publish(){state.width=innerWidth;state.height=innerHeight;state.source=rect('source');state.target=rect('drop');state.file=rect('file');
  document.getElementById('summary').textContent=JSON.stringify({drops:state.drops,text:state.lastText,files:state.lastFiles},null,2);
- document.title=title+'|'+encodeURIComponent(JSON.stringify(state));}
+ console.info(title+'|'+encodeURIComponent(JSON.stringify(state)));}
 function record(event){state.events.push({type:event.type,x:event.clientX,y:event.clientY,types:event.dataTransfer?Array.from(event.dataTransfer.types):[]});if(state.events.length>14)state.events.shift();}
 const source=document.getElementById('source'),target=document.getElementById('drop');
 source.addEventListener('dragstart',event=>{event.dataTransfer.effectAllowed='copy';event.dataTransfer.setData('text/plain','window-stash-dnd-token');state.dragstarts++;record(event);publish();});
@@ -118,17 +121,27 @@ target.addEventListener('drop',event=>{event.preventDefault();state.drops++;stat
 document.getElementById('file').addEventListener('change',event=>{state.inputFiles=Array.from(event.target.files).map(file=>({name:file.name,size:file.size}));publish();});
 addEventListener('resize',publish);publish();
 </script>'''.replace('__TITLE__',json.dumps(self.title)))
-        argv=['brave','--user-data-dir='+str(self.directory/'brave-profile'),'--no-first-run','--no-default-browser-check',
+        argv=['brave','--user-data-dir='+str(self.directory/'brave-profile'),'--no-first-run','--no-default-browser-check','--enable-logging=stderr',
               '--disable-background-networking','--disable-component-update','--disable-sync','--disable-features=MediaRouter',
               '--password-store=basic','--ozone-platform=wayland','--no-sandbox','--app='+self.page.as_uri(),
               '--class=org.windowstash.DragDropBrave']
-        self.address=spawn(session,argv,self.title,self.directory/'brave.stderr')
+        self.address=spawn(session,argv,self.title,self.log)
         h.dispatch('window.move',window='address:'+self.address,x=session.monitor['x']+100,y=session.monitor['y']+100,relative=False)
         wait(lambda:(value:=self.state()) and value['width']>500,'Offline Brave DND page did not become ready',timeout=30)
         time.sleep(.4)
 
     def state(self):
-        return page_state(self.address,self.title)
+        # Hyprland limits reported window titles to 512 characters. Keep the
+        # complete DOM/file observations in the disposable browser's stderr.
+        marker = self.title + '|'
+        for line in reversed(self.log.read_text(errors='replace').splitlines()):
+            _, found, payload = line.partition(marker)
+            if found:
+                try:
+                    return json.JSONDecoder().raw_decode(unquote(payload))[0]
+                except ValueError:
+                    continue
+        return None
 
     def point(self,name,*,preview=None):
         """Map DOM rectangle center through actual client chrome and preview size."""
