@@ -136,10 +136,13 @@ function placement(preferred, dimensions, occupied, area, candidates, edges) {
   for(var i=0;i<choices.length;i++) if(free(choices[i])) return choices[i]
   return null
 }
-function slots(area, width, height, edges) {
+function slots(area, width, height, edges, needPositions) {
   area=rectangle(area)
   var margin=Math.min(8,Math.max(0,(area.width-width)/2),Math.max(0,(area.height-height)/2)),gap=8
   var columns=Math.max(1,Math.floor((area.width-margin*2+gap)/(width+gap))),rows=Math.max(1,Math.floor((area.height-margin*2+gap)/(height+gap)))
+  // With no cards the nominal cell is 1×1. Keep the reported capacity
+  // without allocating thousands of unused coordinates on every output.
+  if (!needPositions) return {positions:[],capacity:edges && columns>2 ? 2*rows+(columns-2)*Math.min(2,rows) : columns*rows}
   var left=area.x+margin,right=area.x+area.width-margin-width,top=area.y+margin,bottom=area.y+area.height-margin-height
   var ys=[];for(var row=0;row<rows;row++) ys.push(rows===1 ? (top+bottom)/2 : top+(bottom-top)*row/(rows-1))
   ys.sort(function(a,b) { return Math.abs(a-(top+bottom)/2)-Math.abs(b-(top+bottom)/2) })
@@ -153,7 +156,7 @@ function slots(area, width, height, edges) {
     var px=right-(right-left)*c/(columns-1)
     result.push({x:px,y:top});if(rows>1) result.push({x:px,y:bottom})
   }
-  return result
+  return {positions:result,capacity:result.length}
 }
 function layout(groups, saved, drafts, area, options) {
   options=options || {};area=rectangle(area);saved=saved || {};drafts=drafts || {}
@@ -164,7 +167,7 @@ function layout(groups, saved, drafts, area, options) {
     var d=dimensions(requested,group.windows[0],area,titles,frame,savedAspect(value))
     sizes[key]=d;width=Math.max(width,d.width);height=Math.max(height,d.height)
   })
-  var available=slots(area,width,height,options.edges!==false),capacity=Math.max(1,available.length),packed=[[]],result={}
+  var grid=slots(area,width,height,options.edges!==false,groups.length>0),available=grid.positions,capacity=grid.capacity,packed=[[]],result={}
   // Honour existing placements before assigning slots to new cards. An
   // arbitrarily placed saved card can consume several regular grid slots;
   // add an overflow page rather than overlap an inaccessible thumbnail.

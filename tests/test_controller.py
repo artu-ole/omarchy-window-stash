@@ -41,6 +41,10 @@ class FakeHypr:
         self.on_close=None
         self.preview_fullscreen={}
 
+    def read_scene(self, *, workspaces=False):
+        subjects = ('clients', 'monitors', 'workspaces') if workspaces else ('clients', 'monitors')
+        return tuple(self.read(subject) for subject in subjects)
+
     def read(self, name):
         if self.on_read: self.on_read(name)
         return copy.deepcopy(dict(clients=self.clients,monitors=self.monitors,workspaces=self.workspaces,
@@ -207,6 +211,18 @@ class ControllerTests(unittest.TestCase):
     def tearDown(self): self.temp.cleanup()
 
     def settings(self, **values): atomic_json(self.stash.config,dict(plugins=[dict(id=PLUGIN,**values)]))
+
+    def test_batched_scene_reads_require_all_requested_lists(self):
+        hypr = Hyprland()
+        clients = [{"title": "first\n\n\nsecond"}]
+        for extra in (False, True):
+            scene = [clients, self.hypr.monitors] + ([self.hypr.workspaces] if extra else [])
+            with patch.object(hypr, 'call', return_value='\n\n\n'.join(map(json.dumps, scene))) as call:
+                self.assertEqual(hypr.read_scene(workspaces=extra), tuple(scene))
+                call.assert_called_once_with('--batch', 'j/clients;j/monitors' + (';j/workspaces' if extra else ''))
+        for invalid in ('[]', '[]\n\n\n{}', '[]\n\n\nnot json'):
+            with patch.object(hypr, 'call', return_value=invalid), self.assertRaises((RuntimeError, ValueError)):
+                hypr.read_scene()
 
     def test_snapshot_and_restore_floating_geometry(self):
         self.hypr.clients[0]["floating"]=True
@@ -1691,6 +1707,7 @@ assert(neighbor.size.x==1256 and neighbor.size.y==750)
             def eval(self, script):self.scripts.append(script)
         capture = Capture()
         Hyprland.clear_preview_fullscreen(capture,record)
+        self.assertEqual(len(capture.scripts), 1, 'Clearing and checking an immediately ready source should share one IPC')
         for api, success in (('',True),
             ('clear_fullscreen=function(v) assert(v.id=="'+record['id']+'" and v.address=="0x123" and v.pid==73 '
              'and v.stable_id=="18000001" and v.tag=="'+record['tag']+'"); return false end',True),

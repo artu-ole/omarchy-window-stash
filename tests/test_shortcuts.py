@@ -196,7 +196,7 @@ class ShortcutTests(unittest.TestCase):
         self.assertEqual([arguments[0] for arguments in ipc.calls],['repl','binds','eval'])
         self.assertIn('m.apply(',ipc.calls[-1][1])
 
-    def test_default_dispatch_uses_bundled_python_controller_and_explicit_argv_is_preserved(self):
+    def test_default_dispatch_selects_shell_and_explicit_argv_is_preserved(self):
         expected=[sys.executable,str(ROOT/'controller/stash.py')]
         self.assertEqual(shortcuts.controller_command(),expected)
         self.assertEqual(shortcuts.controller_command(Path('/tmp/legacy wrapper')),['/tmp/legacy wrapper'])
@@ -206,8 +206,11 @@ class ShortcutTests(unittest.TestCase):
             with self.subTest(invalid=invalid),self.assertRaises(ValueError):shortcuts.controller_command(invalid)
         ipc=FakeIPC()
         shortcuts.sync(self.config,ipc)
-        self.assertIn(shortcuts._lua(expected[0]),ipc.calls[-1][1])
-        self.assertIn(shortcuts._lua(expected[1]),ipc.calls[-1][1])
+        self.assertIn(shortcuts.lua_source(shortcuts.DEFAULT_SHORTCUTS)+',nil)',ipc.calls[-1][1])
+        self.assertNotIn('stash.py',ipc.calls[-1][1])
+        shortcuts.sync(self.config,ipc,binary=explicit)
+        for argument in explicit:
+            self.assertIn(shortcuts._lua(argument),ipc.calls[-1][1])
         self.assertNotIn('.local/bin/window-stash',ipc.calls[-1][1])
 
     def test_startup_conflict_keeps_other_actions_and_desired_preferences(self):
@@ -467,7 +470,7 @@ local foreign=hl.bind('SUPER + A','foreign',{description='Other app'})
 local historical=hl.bind('SUPER + A','legacy',{description='Window Stash: old shortcut'})
 _community_window_stash_shortcuts={version=1,cache={legacy={handle=historical}}}
 local m=assert(loadfile(arg[1]))('runtime')
-assert(m.version==3 and not historical.enabled and foreign.enabled)
+assert(m.version==4 and not historical.enabled and foreign.enabled)
 assert(m.cache.legacy.handle==historical)
 local values={minimizeShortcut='SUPER + ALT + A',restoreLastShortcut='',restoreOldestShortcut=''}
 local argv={arg[3],arg[4],arg[5],arg[6]}
@@ -496,10 +499,12 @@ assert(not all[3].enabled and foreign.enabled and not historical.enabled)
         self.assertFalse(marker.exists(),'A quoted controller argument was executed by the shell')
 
     @unittest.skipUnless(shutil.which('lua'), 'Standalone Lua interpreter unavailable')
-    def test_v2_handles_are_retained_disabled_and_each_new_route_enters_the_shell(self):
+    def test_v3_handles_are_retained_disabled_and_default_binds_call_shell_at_keypress(self):
         script = r'''
-local all = {}
+local all, commands, point = {}, {}, {x=42,y=10}
 hl={dsp={exec_cmd=function(command) return command end}}
+function hl.exec_cmd(command) commands[#commands+1]=command end
+function hl.get_cursor_pos() return point end
 function hl.bind(chord, command, options)
  local handle={enabled=true,command=command,handler='__lua',arg=tostring(#all+1),
    key=chord,modmask=64,description=options.description,submap=''}
@@ -508,22 +513,29 @@ function hl.bind(chord, command, options)
  all[#all+1]=handle;return handle
 end
 local foreign=hl.bind('CTRL + F8','foreign',{description='Other app'})
-local historical=hl.bind('SUPER + A',"'/tmp/stash' minimize",{description='Window Stash: minimize focused window'})
-_community_window_stash_shortcuts={version=2,owner='old-generation',cache={old={handle=historical}},
- apply=function() error('STALE_V2_FUNCTION') end}
+local historical=hl.bind('SUPER + A',"'/tmp/stash' minimize --shortcut",{description='Window Stash: minimize focused window'})
+_community_window_stash_shortcuts={version=3,owner='old-generation',cache={old={handle=historical}},
+ apply=function() error('STALE_V3_FUNCTION') end}
 local m=assert(loadfile(arg[1]))('runtime')
-assert(m.version==3 and m.cache.old.handle==historical and not historical.enabled and foreign.enabled)
+assert(m.version==4 and m.cache.old.handle==historical and not historical.enabled and foreign.enabled)
 m.claim('current-generation')
 local values={minimizeShortcut='SUPER + A',restoreLastShortcut='SUPER + Z',restoreOldestShortcut='SUPER + ALT + Z'}
-assert(m.apply(values,'/tmp/stash','current-generation'))
-assert(#all==5 and all[3].command=="'/tmp/stash' minimize --shortcut")
-assert(all[4].command=="'/tmp/stash' restore-last --shortcut" and all[5].command=="'/tmp/stash' restore-oldest --shortcut")
+assert(m.apply(values,nil,'current-generation'))
+assert(#all==5 and #commands==0)
+point={x=-1500.25,y=400.5}
+all[3].command()
+assert(commands[1]=='omarchy-shell window-stash minimizeAt -1500.25 400.5')
+for _,bad in ipairs({false,{x='1',y=2},{x=0/0,y=0},{x=0,y=math.huge},{x=-1000001,y=0}}) do
+ point=bad;all[3].command()
+end
+assert(#commands==1)
+assert(all[4].command=='omarchy-shell window-stash restoreLast' and all[5].command=='omarchy-shell window-stash restoreOldest')
 assert(not historical.enabled and foreign.enabled)
 local count=#all
 assert(loadfile(arg[1]))('runtime')
-assert(m.apply(values,'/tmp/stash','current-generation') and #all==count)
+assert(m.apply(values,nil,'current-generation') and #all==count)
 m.claim('successor')
-assert(not m.apply(values,'/tmp/stash','current-generation'))
+assert(not m.apply(values,nil,'current-generation'))
 assert(all[3].enabled and foreign.enabled)
 '''
         result = subprocess.run(['lua', '-', str(ROOT/'controller/shortcuts.lua')], input=script, text=True, capture_output=True)

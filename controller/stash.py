@@ -259,6 +259,17 @@ class Hyprland:
     def read(self, subject):
         return json.loads(self.call(subject, "-j"))
 
+    def read_scene(self, *, workspaces=False):
+        # Both supported Hyprland versions separate batch replies with three newlines.
+        commands = "j/clients;j/monitors" + (";j/workspaces" if workspaces else "")
+        parts = self.call("--batch", commands).split("\n\n\n")
+        if len(parts) != (3 if workspaces else 2):
+            raise RuntimeError("Incomplete Hyprland scene snapshot")
+        scene = tuple(json.loads(part) for part in parts)
+        if not all(isinstance(part, list) for part in scene):
+            raise RuntimeError("Invalid Hyprland scene snapshot")
+        return scene
+
     def eval(self, code):
         output = self.call("eval", code)
         if output != "ok":
@@ -294,23 +305,10 @@ class Hyprland:
 
     def clear_preview_fullscreen(self, record, handoff_owner=None):
         """Clear an exact override and await its client configure acknowledgements."""
-        api = 'hl.plugin.window_stash_preview'
-        identity = dict(id=record['id'], address=record['address'], pid=record['pid'],
-                        stable_id=record['stableId'], tag=record['tag'])
-        payload = '{'+','.join(key+'='+lua(value) for key, value in identity.items())+'}'
-        prefix = ('local api=hl.plugin and '+api+'\n'
-                  +'if not api or type(api.clear_fullscreen)~="function" then return end\n')
-        capability_guard = ('local info=type(api.status)=="function" and api.status() or nil\n'
-                            +'if type(info)=="table" and type(info.capabilities)=="table" '
-                            +'and info.capabilities.constrainedFullscreen==true then\n'
-                            +'assert(type(api.fullscreen_cleanup_pending)=="function",'
-                            +lua('Reload preview support in Window Stash Settings before restoring fullscreen previews')+')\nend\n')
-        owner = ','+lua(handoff_owner) if handoff_owner else ''
-        self.eval(prefix+capability_guard+'local cleared,err=api.clear_fullscreen('+payload+owner+'); assert(cleared~=nil,err)')
-        Hyprland.wait_preview_fullscreen(self, record)
+        Hyprland.wait_preview_fullscreen(self, record, clear=True, handoff_owner=handoff_owner)
 
-    def wait_preview_fullscreen(self, record):
-        """Wait for an existing exit resize without changing client fullscreen."""
+    def wait_preview_fullscreen(self, record, *, clear=False, handoff_owner=None):
+        """Check the first acknowledgement in the same IPC as the optional clear."""
         identity = dict(id=record['id'], address=record['address'], pid=record['pid'],
                         stable_id=record['stableId'], tag=record['tag'])
         payload = '{'+','.join(key+'='+lua(value) for key, value in identity.items())+'}'
@@ -320,19 +318,24 @@ class Hyprland:
                  +'if type(info)=="table" and type(info.capabilities)=="table" '
                  +'and info.capabilities.constrainedFullscreen==true then\n'
                  +'assert(type(api.fullscreen_cleanup_pending)=="function",'
-                 +lua('Reload preview support in Window Stash Settings before resizing fullscreen previews')+')\nend\n'
-                 +'if type(api.fullscreen_cleanup_pending)=="function" then\n'
-                 +'local pending,err=api.fullscreen_cleanup_pending('+payload+')\n'
-                 +'assert(type(pending)=="boolean",err or "Could not read preview fullscreen cleanup state")\n'
-                 +'assert(not pending,'+lua(FULLSCREEN_CLEANUP_PENDING)+')\nend')
+                 +lua('Reload preview support in Window Stash Settings to finish preview fullscreen')+')\nend\n')
+        clear_once = ''
+        if clear:
+            owner = ','+lua(handoff_owner) if handoff_owner else ''
+            clear_once = ('if type(api.clear_fullscreen)=="function" then local cleared,err=api.clear_fullscreen('
+                          +payload+owner+'); assert(cleared~=nil,err) end\n')
+        check_pending = ('if type(api.fullscreen_cleanup_pending)=="function" then\n'
+                         +'local pending,err=api.fullscreen_cleanup_pending('+payload+'); assert(type(pending)=="boolean",err or "Could not read preview fullscreen cleanup state")\n'
+                         +'assert(not pending,'+lua(FULLSCREEN_CLEANUP_PENDING)+')\nend')
         deadline = time.monotonic()+2.5
         while True:
             try:
-                self.eval(query)
+                self.eval(query + clear_once + check_pending)
                 return
             except RuntimeError as error:
                 if FULLSCREEN_CLEANUP_PENDING not in str(error):
                     raise
+                clear_once = ''
                 if time.monotonic() >= deadline:
                     raise RuntimeError('Preview fullscreen is still finishing. The window remains stashed; try Restore again.') from error
                 time.sleep(.05)
@@ -540,7 +543,7 @@ class Stash:
         return result
 
     def snapshot(self):
-        return self.hypr.read("clients"), self.hypr.read("monitors"), self.hypr.read("workspaces")
+        return self.hypr.read_scene(workspaces=True)
 
     def matches(self, record, client):
         return (client and record["address"] == client["address"] and record["pid"] == client["pid"]
@@ -767,8 +770,9 @@ class Stash:
             raise RuntimeError("The stashed window did not retain its saved size")
         return after
 
-    def invoke_context(self, monitor_name=None, workspace=None):
-        monitors = self.hypr.read("monitors")
+    def invoke_context(self, monitor_name=None, workspace=None, monitors=None):
+        if monitors is None:
+            monitors = self.hypr.read("monitors")
         m = next((m for m in monitors if m["name"] == monitor_name), None) if monitor_name else None
         m = m or next((m for m in monitors if m.get("focused")), None)
         if not m:
@@ -776,7 +780,7 @@ class Stash:
         return m, workspace if workspace is not None else workspace_key(m["activeWorkspace"])
 
     def minimize(self, address=None):
-        clients, monitors, _ = self.snapshot()
+        clients = self.hypr.read("clients")
         self.reconcile(clients)
         active = self.hypr.read("activewindow") if address is None else next((c for c in clients if c["address"] == address), {})
         if not active or not active.get("mapped", True):
@@ -787,7 +791,7 @@ class Stash:
             return {"ok": True, "action": "noop", "reason": "Use Omarchy's dock on floating workspaces"}
         if any(r["address"] == active["address"] for r in self.state["windows"]):
             return {"ok": True, "action": "noop"}
-        monitor = next(m for m in monitors if m["id"] == active["monitor"])
+        monitor = next(m for m in self.hypr.read("monitors") if m["id"] == active["monitor"])
         ident = uuid.uuid4().hex
         record = dict(id=ident, tag=PREFIX+ident, address=active["address"], pid=active["pid"],
                       stableId=active.get("stableId"), title=active["title"], app=active["class"],
@@ -824,7 +828,7 @@ class Stash:
             self.save()
             # Avoid leaving keyboard focus on the parked client.
             self.hypr.dispatch("focus", workspace=self.workspace_selector(record["origin"]))
-            return {"ok": True, "action": "minimized", "id": ident}
+            return {"ok": True, "action": "minimized", "id": ident, "window": record}
         except Exception as error:
             record["lastError"] = str(error)
             record["phase"] = "restoring"
@@ -836,10 +840,10 @@ class Stash:
         return str(workspace_key(workspace))
 
     def destination(self, record, to, monitor_name=None, workspace=None):
-        current, current_ws = self.invoke_context(monitor_name, workspace)
+        monitors = self.hypr.read("monitors")
+        current, current_ws = self.invoke_context(monitor_name, workspace, monitors)
         if to == "current":
             return str(current_ws), current
-        monitors = self.hypr.read("monitors")
         fingerprint = record.get("monitor") or ""
         if any(part.strip() for part in fingerprint.split("|")):
             origin_monitor = next((m for m in monitors if monitor_identity(m) == fingerprint), None)
@@ -849,9 +853,8 @@ class Stash:
             # fallback even if its workspace migrated to another blank output.
             origin_name = record.get("monitorName")
             origin_monitor = next((m for m in monitors if m["name"] == origin_name), None) if origin_name else None
-        workspaces = self.hypr.read("workspaces")
         if origin_monitor:
-            existing = next((w for w in workspaces if workspace_key(w) == workspace_key(record["origin"])), None)
+            existing = next((w for w in self.hypr.read("workspaces") if workspace_key(w) == workspace_key(record["origin"])), None)
             if existing:
                 owner = next((m for m in monitors if m["name"] == existing["monitor"]), origin_monitor)
                 return self.workspace_selector(existing), owner
@@ -974,12 +977,13 @@ class Stash:
             pin_state = self.hypr.client(record["address"])
             if not self.matches(expected, pin_state) or expected["tag"] not in pin_state.get("tags", []):
                 raise RuntimeError("Window identity changed during restoration")
-            if bool(pin_state.get("pinned")) != record["pinned"]:
+            pin_changed = bool(pin_state.get("pinned")) != record["pinned"]
+            if pin_changed:
                 dispatch("window.pin", window=target, action="toggle")
             if any(desired_fullscreen):
                 dispatch("window.fullscreen_state", window=target, internal=desired_fullscreen[0],
                                    client=desired_fullscreen[1], action="set")
-            after = self.hypr.client(record["address"])
+            after = self.hypr.client(record["address"]) if pin_changed or any(desired_fullscreen) else pin_state
             if not self.matches(expected, after) or expected["tag"] not in after.get("tags", []):
                 raise RuntimeError("Window identity changed during restoration")
             if self.workspace_selector(after["workspace"]) != destination:

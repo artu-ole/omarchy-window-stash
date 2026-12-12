@@ -85,7 +85,7 @@ Item {
   readonly property var preliminary:Geometry.layout(geometryGroups,savedPositions,drafts,area,layoutOptions)
   readonly property bool overflow:preliminary.pages>1
   readonly property var layoutArea:({x:area.x,y:area.y,width:area.width,height:Math.max(1,area.height-(overflow ? 34 : 0))})
-  readonly property var layout:Geometry.layout(geometryGroups,savedPositions,drafts,layoutArea,layoutOptions)
+  readonly property var layout:overflow ? Geometry.layout(geometryGroups,savedPositions,drafts,layoutArea,layoutOptions) : preliminary
   readonly property var expandedGroup:expandedKey ? previewGroups.find(function(group) {return group.key===expandedKey}) || null : null
   readonly property var expandedRecords:expandedGroup ? expandedGroup.windows : []
   readonly property var expandedSourceSizes:Object.assign({},observedSizes,expandedObservedSizes)

@@ -18,7 +18,7 @@ PLUGIN = "community.window-stash"
 DEFAULT_SHORTCUTS = {"minimizeShortcut": "SUPER + D", "restoreLastShortcut": "SUPER + Z",
                      "restoreOldestShortcut": "SUPER + ALT + Z"}
 MANAGER = "_community_window_stash_shortcuts"
-MANAGER_VERSION = 3
+MANAGER_VERSION = 4
 OWNER_CHANGED = "Shortcut owner changed"
 RELOAD_RETRIES = 2
 ACTIONS = {"minimizeShortcut": ("minimize", "Window Stash: minimize focused window"),
@@ -194,7 +194,7 @@ def _owner(owner):
 
 
 def _apply(values, runner, binary=None, owner=None):
-    command = "{" + ",".join(_lua(argument) for argument in controller_command(binary)) + "}"
+    command = "nil" if binary is None else "{" + ",".join(_lua(argument) for argument in controller_command(binary)) + "}"
     token = "," + _owner(owner) if owner is not None else ""
     output = runner("eval", _module() + "assert(m.apply(" + lua_source(values) + "," + command + token
                     + "), " + _lua(OWNER_CHANGED) + ")")

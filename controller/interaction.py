@@ -249,8 +249,9 @@ class InteractionKeeper:
             return None
         if any(record.get('id') == target['id'] and record.get('previewFolded') is True for record in saved):
             return None
-        sources = preview_records(saved, self.stash.hypr.read('clients'), [target['id']])
-        monitors = [monitor for monitor in self.stash.hypr.read('monitors') if monitor.get('name') == target['monitor']]
+        clients, monitors = self.stash.hypr.read_scene()
+        sources = preview_records(saved, clients, [target['id']])
+        monitors = [monitor for monitor in monitors if monitor.get('name') == target['monitor']]
         if len(sources) != 1 or len(monitors) != 1 or monitors[0].get('dpmsStatus') is False:
             return None
         if settings['scope'] == 'workspace':

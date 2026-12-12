@@ -3,22 +3,32 @@
 local mode = ...
 local manager = _community_window_stash_shortcuts
 if not manager then
-  manager = { version = 3, cache = {} }
+  manager = { version = 4, cache = {} }
   _community_window_stash_shortcuts = manager
-elseif manager.version ~= 3 then
+elseif manager.version ~= 4 then
   -- Keep exact historical handles visible to conflict checking: bind JSON
   -- omits their enabled state, so discarding the cache makes them look foreign.
   for _, record in pairs(manager.cache or {}) do record.handle:set_enabled(false) end
-  manager.version = 3
+  manager.version = 4
   manager.owner = nil
 end
 
 local actions = {
-  minimizeShortcut = { "minimize", "Window Stash: minimize focused window" },
-  restoreLastShortcut = { "restore-last", "Window Stash: restore last minimized" },
-  restoreOldestShortcut = { "restore-oldest", "Window Stash: restore oldest minimized" },
+  minimizeShortcut = { "minimize", "Window Stash: minimize focused window", "minimizeAt" },
+  restoreLastShortcut = { "restore-last", "Window Stash: restore last minimized", "restoreLast" },
+  restoreOldestShortcut = { "restore-oldest", "Window Stash: restore oldest minimized", "restoreOldest" },
 }
 local order = { "minimizeShortcut", "restoreLastShortcut", "restoreOldestShortcut" }
+local shell = 'omarchy-shell window-stash '
+local function coordinate(value)
+  return type(value) == 'number' and value >= -1000000 and value <= 1000000
+end
+local function minimize_at_cursor()
+  local point = hl.get_cursor_pos()
+  if point and coordinate(point.x) and coordinate(point.y) then
+    hl.exec_cmd(shell .. 'minimizeAt ' .. point.x .. ' ' .. point.y)
+  end
+end
 local function shell_quote(value)
   return "'" .. value:gsub("'", "'\\''") .. "'"
 end
@@ -58,12 +68,12 @@ end
 
 function manager.apply(values, command, owner)
   if owner ~= nil and manager.owner ~= owner then return false end
-  -- A string remains supported for old managed loaders; new callers pass the
-  -- interpreter and bundled script as separately quoted argv elements.
+  -- Existing loaders and explicit controller overrides supply a command.
+  -- The default calls the shell directly, sampling the cursor at keypress.
   if type(command) == 'string' then command = { command } end
-  assert(type(command) == 'table' and #command > 0, 'Missing controller command')
+  assert(command == nil or (type(command) == 'table' and #command > 0), 'Invalid controller command')
   local quoted = {}
-  for _, argument in ipairs(command) do
+  for _, argument in ipairs(command or {}) do
     assert(type(argument) == 'string' and argument ~= '', 'Invalid controller argument')
     quoted[#quoted + 1] = shell_quote(argument)
   end
@@ -75,11 +85,15 @@ function manager.apply(values, command, owner)
       assert(type(chord) == 'string', 'Missing shortcut value')
       if chord ~= '' then
         local action = actions[key]
-        local route = action[1] .. ' --shortcut'
+        local route = command and (action[1] .. ' --shortcut') or action[3]
         local identity = key .. '\n' .. chord .. '\n' .. executable .. '\n' .. route
         local record = manager.cache[identity]
         if not record or record.handle:is_enabled() == nil then
-          local handle = assert(hl.bind(chord, hl.dsp.exec_cmd(executable .. ' ' .. route),
+          local dispatcher
+          if command then dispatcher = hl.dsp.exec_cmd(executable .. ' ' .. route)
+          elseif key == 'minimizeShortcut' then dispatcher = minimize_at_cursor
+          else dispatcher = hl.dsp.exec_cmd(shell .. route) end
+          local handle = assert(hl.bind(chord, dispatcher,
                                         { description = action[2] }), 'Could not create shortcut')
           handle:set_enabled(false)
           record = { handle = handle }

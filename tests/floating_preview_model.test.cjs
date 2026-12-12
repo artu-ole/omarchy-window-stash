@@ -14,6 +14,16 @@ function bounded(rect,area) {
 const overlaps=(a,b)=>a.x<b.x+b.width-1e-6 && a.x+a.width>b.x+1e-6 && a.y<b.y+b.height-1e-6 && a.y+a.height>b.y+1e-6
 const record={id:'a',size:[640,420]}
 const area={x:12,y:26,width:1280,height:774}
+// Empty icon presentations retain the same nominal grid capacity, including
+// the single-row edge case, without placing any thumbnails.
+for (const [width,height,free,edges] of [[1920,1080,25228,658],[100,1,12,12],[1,1,1,1]]) {
+  for (const [snap,capacity] of [[false,free],[true,edges]]) {
+    const empty=geometry.layout([],{}, {},{width,height},{edges:snap})
+    assert.equal(empty.capacity,capacity)
+    assert.equal(empty.pages,1)
+    assert.equal(Object.keys(empty.cards).length,0)
+  }
+}
 for(const titles of [false,true]) for(const frame of [false,true]) for(const size of [[640,420],[420,640],[100,3000],[3000,100]]) {
   const source={id:'source',size}
   for(const width of [1,80,280,840,100000]) {

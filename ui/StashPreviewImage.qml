@@ -1,7 +1,6 @@
 pragma ComponentBehavior: Bound
 import QtQuick
 import Quickshell
-import Quickshell.Io
 import Quickshell.Hyprland
 import Quickshell.Wayland
 import qs.Commons
@@ -33,11 +32,12 @@ Item {
   readonly property var sourceHandle:candidate ? candidate.wayland : null
   property var verifiedClient:null
   property var acceptedHandle:null
+  property bool handleAccepted:false
   property bool failed:false
-  property bool checking:false
-  property bool captured:false
+  property bool retriedStream:false
   property string failureReason:""
-  property int requestSerial:0
+  property int lookupBatch:0
+  property string lookupKey:""
   readonly property bool eligible:active && !failed && !!acceptedHandle && sourceHandle===acceptedHandle
     && Capture.matches(record,verifiedClient) && Capture.matches(record,candidateIpc)
   readonly property string compatibilityKey:"preview:"+String(Date.now())+":"+String(Math.random())
@@ -58,27 +58,36 @@ Item {
   function unavailable(reason) {
     if (!active) return
     failureReason=reason || "stream-ended"
-    captured=false; failed=true; checking=false; acceptedHandle=null; verifiedClient=null
+    failed=true; lookupBatch=0; acceptedHandle=null; verifiedClient=null
     deadline.stop()
   }
   function acceptCandidate() {
-    if (!active || failed || !verifiedClient || !candidate || !sourceHandle) return
-    if (Capture.matches(record,verifiedClient) && Capture.matches(record,candidateIpc)) acceptedHandle=sourceHandle
+    if (!active || failed || handleAccepted || !verifiedClient || !candidate || !sourceHandle) return
+    if (Capture.matches(record,verifiedClient) && Capture.matches(record,candidateIpc)) {
+      handleAccepted=true
+      acceptedHandle=sourceHandle
+    }
   }
-  function begin() {
-    requestSerial++
-    captured=false; checking=false; acceptedHandle=null; verifiedClient=null; failed=false; failureReason=""
+  function begin(retrying) {
+    lookupBatch=0; retriedStream=retrying===true
+    handleAccepted=false; verifiedClient=null; acceptedHandle=null; failed=false; failureReason=""
     deadline.stop()
     if (!active) return
     if (!Capture.validRecord(record)) { unavailable("invalid-record"); return }
-    Hyprland.refreshToplevels()
-    deadline.restart()
-    var wanted=identityKey,serial=requestSerial
-    Qt.callLater(function() { if (image.active && image.identityKey===wanted && image.requestSerial===serial && !image.failed) image.checking=true })
+    deadline.interval=1000; deadline.restart()
+    lookupKey=identityKey
+    if (stash && stash.previewClientLookup) lookupBatch=stash.previewClientLookup.request()
   }
-  function restartCapture() {begin();return requestSerial}
-  function verified(client,requestKey,serial) {
-    if (!active || requestKey!==identityKey || serial!==requestSerial || failed) return
+  function restartCapture() {begin()}
+  function interrupted(reason) {
+    if (!eligible) return
+    if (retriedStream) unavailable(reason)
+    else begin(true)
+  }
+  function verified(batch,clients) {
+    if (!active || failed || batch!==lookupBatch || lookupKey!==identityKey) return
+    lookupBatch=0
+    var client=Capture.findClient(record,clients)
     if (!Capture.matches(record,client)) { unavailable("identity-mismatch"); return }
     verifiedClient=client
     acceptCandidate()
@@ -105,23 +114,30 @@ Item {
   }
   onActiveChanged:begin()
   onCandidateIpcChanged: {
-    if (acceptedHandle && !Capture.matches(record,candidateIpc)) unavailable()
+    if (handleAccepted && !Capture.matches(record,candidateIpc)) unavailable()
     else acceptCandidate()
   }
   onSourceHandleChanged: {
-    if (acceptedHandle && sourceHandle!==acceptedHandle) unavailable()
+    if (handleAccepted && (!sourceHandle || sourceHandle!==acceptedHandle)) unavailable()
     else acceptCandidate()
   }
   onHasContentChanged: {
-    if (hasContent) { captured=true; deadline.stop() }
-    else if (captured && active) unavailable()
+    if (hasContent) deadline.stop()
+    else if (active && !failed) {
+      // A resize can briefly empty a verified stream, or end its recording
+      // without emitting stopped. Give it a chance to refill before retrying.
+      deadline.interval=eligible ? 100 : 1000
+      deadline.restart()
+    }
   }
   Timer {
     id:deadline; interval:1000
     onTriggered: {
       if (image.compatibilityRequested && image.stash
           && ["starting","building","loading"].indexOf(image.stash.previewCompatibilityStatus.state)>=0) { restart(); return }
-      if (!image.hasContent) image.unavailable(image.acceptedHandle ? "frame-timeout" : "window-handle-unavailable")
+      if (image.hasContent) return
+      if (image.eligible) image.interrupted("frame-timeout")
+      else image.unavailable("window-handle-unavailable")
     }
   }
   Connections {
@@ -137,50 +153,12 @@ Item {
     function onClosed() { image.unavailable() }
   }
 
-  // A one-shot fresh IPC snapshot closes the stale-metadata gap in
-  // refreshToplevels(), which has no public completion acknowledgement.
-  Loader {
-    id:identityLoader
-    active:image.checking
-    sourceComponent:Item {
-      id:identityCheck
-      property string requestKey:""
-      property int serial:0
-      property bool exited:false
-      property bool outputReady:false
-      property int exitCode:-1
-      property bool delivered:false
-      property string output:""
-      function complete() {
-        if (!exited || !outputReady || delivered) return
-        delivered=true
-        if (requestKey!==image.identityKey || serial!==image.requestSerial || !image.active) return
-        if (exitCode!==0) { image.unavailable(); return }
-        var client
-        try { client=Capture.findClient(image.record,JSON.parse(output)) }
-        catch (error) { image.unavailable(); return }
-        var wanted=requestKey,completedSerial=serial
-        output=""
-        image.verified(client,wanted,completedSerial)
-        if (image.failed) return
-        Qt.callLater(function() {
-          if (image.identityKey===wanted && image.requestSerial===completedSerial) image.checking=false
-        })
-      }
-      Process {
-        id:lookup
-        command:["hyprctl","-j","clients"]
-        stdout:StdioCollector {
-          onStreamFinished: { identityCheck.output=text; identityCheck.outputReady=true; identityCheck.complete() }
-        }
-        onExited:function(code) {
-          identityCheck.exitCode=code; identityCheck.exited=true; identityCheck.complete()
-        }
-      }
-      Component.onCompleted: { requestKey=image.identityKey; serial=image.requestSerial; lookup.running=true }
-    }
+  Connections {
+    target:image.stash ? image.stash.previewClientLookup : null
+    function onCompleted(batch,clients) { image.verified(batch,clients) }
   }
   component CaptureItem:Item {
+    id:stream
     readonly property bool hasContent:view.hasContent
     readonly property size sourceSize:view.sourceSize
     function contentRect() {return {x:view.x,y:view.y,width:view.width,height:view.height}}
@@ -194,7 +172,7 @@ Item {
       captureSource:image.acceptedHandle
       paintCursor:false
       live:image.mode==="live"
-      onStopped:image.unavailable()
+      onStopped:if (image.captureView===stream) image.interrupted("stream-ended")
     }
   }
   Loader {

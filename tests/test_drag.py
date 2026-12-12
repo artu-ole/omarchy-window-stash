@@ -33,6 +33,9 @@ class StashFixture:
         self.monitors = [dict(name='LEFT',x=-1920,y=0,width=1920,height=1080,scale=1,
                               dpmsStatus=True,activeWorkspace=dict(id=3))]
         self.hypr = self
+    def read_scene(self):
+        return self.read('clients'), self.read('monitors')
+
     def read(self, name):
         return copy.deepcopy(dict(clients=self.clients,monitors=self.monitors,binds=[])[name])
     def settings(self):

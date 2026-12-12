@@ -57,6 +57,7 @@ Item {
   readonly property bool pointerTracking:root.surfaces.some(function(surface) {
     return surface.previewPending || surface.previewOpen || surface.floatingDockOpen || surface.floatingPreviewsExpanded || surface.contextMenuOpen
   }) || !!previewInteractionRequest
+  readonly property StashClientLookup previewClientLookup:StashClientLookup {}
   property var previewCompatibilityRequests: ({})
   property var previewCompatibilityStatus: ({state:"idle",ids:[]})
   property string previewCompatibilityError:""
@@ -241,10 +242,25 @@ Item {
   }
   // Authentication services are deliberately private in the host. Use the
   // compositor's passive output state instead of traversing its lock objects.
+  // Reserved edges can change without a workspace event. Share the capture
+  // monitor query when previews are visible and keep the idle dock poll narrow.
+  readonly property bool clearancePollNeeded:(snapshot.settings.presentation==="dock" || snapshot.settings.floatingPlacement!=="free")
+    && surfaces.some(function(surface) { return surface.windows.length>0 })
+  function updateClearance(monitors) {
+    var changed=false
+    var next=snapshot.monitors.map(function(current) {
+      var output=monitors.find(function(m) { return m && m.name===current.name })
+      if (!output || !Array.isArray(output.reserved) || JSON.stringify(current.reserved)===JSON.stringify(output.reserved)) return current
+      changed=true
+      return Object.assign({},current,{reserved:output.reserved})
+    })
+    if (changed) snapshot=Object.assign({},snapshot,{monitors:next})
+  }
   Loader {
-    active:root.capturePollNeeded
+    active:root.capturePollNeeded || root.clearancePollNeeded
     sourceComponent:Item {
       id:monitorPoll
+      property bool forCapture:false
       property bool outputReady:false
       property bool exited:false
       property bool completed:false
@@ -254,6 +270,7 @@ Item {
       function begin() {
         root.captureClock=Date.now()
         if (query.running) return
+        forCapture=root.capturePollNeeded
         outputReady=false; exited=false; completed=false; timedOut=false; exitCode=-1; output=""
         query.running=true
       }
@@ -264,11 +281,20 @@ Item {
         try {
           var monitors=exitCode===0 ? JSON.parse(output) : null
           if (!Array.isArray(monitors)) throw new Error("unreadable")
-          root.captureState={known:true,monitors:monitors,checkedAt:root.captureClock,error:""}
+          if (forCapture && root.capturePollNeeded) root.captureState={known:true,monitors:monitors,checkedAt:root.captureClock,error:""}
+          if (root.clearancePollNeeded) root.updateClearance(monitors)
         } catch (error) {
           root.captureState={known:false,monitors:[],checkedAt:root.captureClock,error:"Monitor capture state is unavailable"}
         }
         output=""
+        if (root.capturePollNeeded && !forCapture) Qt.callLater(begin)
+      }
+      Connections {
+        target:root
+        function onCapturePollNeededChanged() {
+          if (root.capturePollNeeded) monitorPoll.begin()
+          else monitorPoll.forCapture=false
+        }
       }
       Process {
         id:query
@@ -286,7 +312,7 @@ Item {
           if (query.running) query.signal(9)
         }
       }
-      Timer { interval:500; repeat:true; running:true; triggeredOnStart:true; onTriggered:monitorPoll.begin() }
+      Timer { interval:root.capturePollNeeded ? 500 : 1500; repeat:true; running:true; triggeredOnStart:true; onTriggered:monitorPoll.begin() }
     }
   }
   // The pipe lifetime owns the optional native lease. Hiding the final Live
@@ -616,6 +642,7 @@ Item {
     var next = queue.slice()
     var args = next.shift()
     queue = next
+    if (args[0]==="list") { pendingRefresh=false; refreshDelay.stop() }
     runningArgs=args; closeNotified=false
     runningGeometryEpoch=previewGeometryCommand(args) && previewGeometryStates[args[1]] ? previewGeometryStates[args[1]].epoch : 0
     runningGeometryReplied=false
@@ -1114,14 +1141,6 @@ Item {
     interval:100
     onTriggered:if (root.lifecycleReady) root.enqueue(["recover-focused"])
   }
-  // Reserve changes do not emit workspace events. Refresh while a visible
-  // dock or edge-snapped bubble needs to stay clear of bars.
-  Timer {
-    interval: 1500
-    repeat: true
-    running: (root.snapshot.settings.presentation === "dock" || root.snapshot.settings.floatingPlacement !== "free") && root.surfaces.some(function(s) { return s.windows.length > 0 })
-    onTriggered: root.refresh()
-  }
   Process {
     id: worker
     stdout: StdioCollector {
@@ -1130,7 +1149,12 @@ Item {
           var result = JSON.parse(text)
           if(root.previewGeometryCommand(root.runningArgs)) {root.previewGeometryResult(result,root.runningArgs,root.runningGeometryEpoch);return}
           if (result.windows) { root.snapshot = result; Qt.callLater(root.applyDeferredSettings) }
-          root.previewFoldResult(result)
+          if (result.action==="minimized" && result.window && result.window.id===result.id) {
+            const others=root.snapshot.windows.filter(function(w) { return w.id!==result.id })
+            root.snapshot=Object.assign({},root.snapshot,{windows:[result.window].concat(others)})
+          } else if (result.action==="restored") {
+            root.snapshot=Object.assign({},root.snapshot,{windows:root.snapshot.windows.filter(function(w) { return w.id!==result.id })})
+          } else root.previewFoldResult(result)
           if (result.action==="close" && result.restored>0) { root.closeContext(); root.closeDialog() }
           if (result.ok === false) {
             var message=result.error || "Window action failed"
@@ -1146,7 +1170,7 @@ Item {
               if (root.lastError===root.shortcutSyncError) root.lastError=""
               root.shortcutSyncError=""
             }
-            root.pendingRefresh = true
+            if (root.runningArgs[0]!=="recover-focused" || result.action!=="noop") root.pendingRefresh=true
             if (["shortcut","interaction-exit-shortcut"].indexOf(root.runningArgs[0])>=0 && result.key!==undefined && result.binding!==undefined) {
               var next=Object.assign({},root.snapshot), settings=Object.assign({},root.snapshot.settings)
               settings[result.key]=result.binding; next.settings=settings; root.snapshot=next

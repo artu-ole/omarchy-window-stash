@@ -40,6 +40,9 @@ class FakeHypr:
         self.binds = []
         self.reads = []
 
+    def read_scene(self):
+        return self.read('clients'), self.read('monitors')
+
     def read(self, subject):
         self.reads.append(subject)
         if subject == 'clients':return copy.deepcopy(self.clients)

@@ -150,8 +150,7 @@ class DragKeeper:
         settings = settings or self.stash.settings()
         if settings['presentation'] != 'previews' or settings['floatingPreviewInteraction'] not in ('on', 'always'):
             return []
-        clients = self.stash.hypr.read('clients')
-        monitors = self.stash.hypr.read('monitors')
+        clients, monitors = self.stash.hypr.read_scene()
         records = list(self.stash.state['windows'])
         wanted = [target['id'] for target in targets if target['eligible']]
         sources = {source['id']: source for source in preview_records(records, clients, wanted)}
