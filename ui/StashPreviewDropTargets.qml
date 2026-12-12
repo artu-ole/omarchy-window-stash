@@ -49,7 +49,10 @@ Item {
     if(targetId && !eligible(targetId)) targetId=""
     if(lastTargetId && !eligible(lastTargetId)) lastTargetId=""
     if(postDropId && !eligible(postDropId)) {postDropId="";postDropGrace.stop()}
-    if(wanted && worker.running) send()
+    // One layout pass can change bounds, image and controls separately.
+    // Publish the final scene together. Losing the last target still stops
+    // routing synchronously in onWantedChanged.
+    if(wanted && worker.running) Qt.callLater(drops.send)
   }
   onBridgeStampChanged:if(stash.bridgeSupportStatus.state==="current" && wanted && !worker.running) {
     attempted=false;eventRevision=0;dropRevision=0;startDelay.restart()

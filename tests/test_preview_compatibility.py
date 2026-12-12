@@ -279,7 +279,8 @@ class PreviewCompatibilityTests(unittest.TestCase):
                 patch('preview.os.read', side_effect=[json.dumps([IDENT]).encode()+b'\n', b'']):
             emitted = []
             run_loop(sys.stdin, self.keeper, emitted.append)
-        self.assertEqual([c[0] for c in self.bridge.calls], ['ensure', 'update', 'ensure', 'update', 'release'])
+        self.assertEqual([c[0] for c in self.bridge.calls], ['ensure', 'update', 'update', 'release'])
+        self.assertEqual(self.hypr.reads, ['clients', 'clients', 'clients'])
         self.assertEqual(emitted, [dict(state='ready', ids=[IDENT])])
 
     def test_reload_gate_pauses_rendering_and_resumes_without_a_new_ui_request(self):

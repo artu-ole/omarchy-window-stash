@@ -3,8 +3,9 @@ const fs = require('node:fs');
 const vm = require('node:vm');
 
 const source = fs.readFileSync('Service.qml', 'utf8');
-const functions = ['enqueue', 'pump', 'finishGeometry', 'previewGeometryCommand', 'previewFoldIds', 'foldPreviewWindows',
-  'unfoldPreviewWindows', 'minimizeAt', 'restoreStage', 'previewFoldResult', 'finishWorker', 'recordPosition'];
+const functions = ['enqueue', 'pump', 'finishRequest', 'previewGeometryCommand', 'previewFoldIds', 'foldPreviewWindows',
+  'unfoldPreviewWindows', 'minimizeAt', 'restoreStage', 'previewFoldResult', 'finishWorker', 'recordPosition',
+  'recordPreviewPosition', 'positionPending', 'lifecycleStatus'];
 function body(name) {
   const start = source.indexOf('  function '+name+'(');
   const end = source.indexOf('\n  }', start);
@@ -22,10 +23,10 @@ function fixture() {
     previewInteractionRequest:null, previewInteractionStopping:false,
     pendingCloseIds:{}, pendingPreviewFoldIds:{}, previewGeometryStates:{}, previewGeometryDrafts:{},
     snapshot:{settings:{presentation:'previews'}, windows:plain([first,second]), positions:{screen:{'preview:window:first':[120,180,360,1.8]}}},
-    queue:[], runningArgs:[], worker:{running:false}, geometryInFlight:false, controllerCommand:['python3','stash.py'],
+    queue:[], runningArgs:[], worker:{running:false}, requestInFlight:false, controllerCommand:['python3','stash.py'],
     pendingRefresh:false, runningGeometryReplied:false, closeNotified:false, resetting:false,
-    geometryDeadline:{restart(){},stop(){}},
-    lifecycle:{write(line){calls.push(['geometry',JSON.parse(line)])}},
+    requestSerial:0, requestDeadline:{restart(){},stop(){}}, refreshDelay:{stop(){}},
+    lifecycle:{write(line){calls.push(['request',JSON.parse(line)])}},
     previewGeometryResult(result,args,epoch){calls.push(['result',result,args[1],epoch])},
     screenMonitor(name){return name==='screen' ? {name} : null},
     closeContext(){calls.push(['closeContext']);state.contextOpen=false},
@@ -46,7 +47,13 @@ function fixture() {
 
 let f=fixture(), s=f.state;
 assert.equal(s.minimizeAt(400,500).action,'queued');
-assert.deepEqual(plain(s.worker.command),['python3','stash.py','minimize'],'A hover miss must retain focused-window minimization');
+assert.deepEqual(f.calls.at(-1),['request',{action:'window',command:'minimize',epoch:1}],'A hover miss must retain focused-window minimization');
+s.finishRequest({ok:true,action:'minimized',id:'third',window:{id:'third'}});
+assert.equal(s.snapshot.windows[0].id,'third');
+s.enqueue(['restore','third','--monitor','screen','--workspace','name:work','--to','current']);
+assert.deepEqual(f.calls.at(-1),['request',{action:'window',command:'restore',id:'third',monitor:'screen',workspace:'name:work',to:'current',epoch:2}]);
+s.finishRequest({ok:true,action:'restored',id:'third'});
+assert.deepEqual(plain(s.snapshot.windows),[first,second]);
 
 for (const flag of ['stopping','bridgeReloadBusy','contextOpen']) {
   f=fixture();s=f.state;s[flag]=true;
@@ -88,9 +95,9 @@ assert.equal(s.minimizeAt(250,300).action,'noop','Repeated minimize must not enq
 // retain their order and the fold then runs as an ordinary serialized action.
 s.previewInteractionRequest=null;s.previewInteractionStopping=false;
 s.pump();assert.equal(s.runningArgs[1],'second');
-assert.deepEqual(f.calls.at(-1),['geometry',{action:'geometry',id:'second',epoch:2}]);
+assert.deepEqual(f.calls.at(-1),['request',{action:'geometry',id:'second',epoch:1}]);
 s.pump();assert.equal(s.runningArgs[1],'second','Folding bypassed the pending geometry response');
-s.finishGeometry({ready:true});
+s.finishRequest({ready:true});
 assert.deepEqual(f.calls.at(-1),['result',{ready:true},'second',2]);
 f.deferred.shift()();assert.deepEqual(plain(s.runningArgs),['preview-fold','first']);
 s.previewFoldResult({ok:true,action:'preview-fold',ids:['first'],previewFolded:true});
@@ -112,6 +119,7 @@ assert.equal(JSON.stringify(s.snapshot.positions),placements);
 for (const oldest of [false,true]) {
   f=fixture();s=f.state;s.restoreStage(oldest);
   assert.deepEqual(plain(s.runningArgs),[oldest ? 'restore-oldest' : 'restore-last','--stage']);
+  assert.equal(f.calls.at(-1)[1].stage,true);
   f=fixture();s=f.state;s.snapshot.settings.presentation='dock';s.restoreStage(oldest);
   assert.deepEqual(plain(s.runningArgs),[oldest ? 'restore-oldest' : 'restore-last'],'Other display modes keep full restoration');
 }
@@ -126,5 +134,22 @@ assert.equal(s.unfoldPreviewWindows(['first'],'screen'),false);
 for (const key of ['folded-preview:window:first','dock:static:bottom','window:first']) {
   f=fixture();s=f.state;s.recordPosition({name:'anonymous'},key,10.4,20.7);
   assert.deepEqual(plain(s.runningArgs),['position',key==='window:first' ? 'legacy:anonymous' : 'static:anonymous',key,'10','21']);
+  assert.deepEqual(f.calls.at(-1)[1].point,[10,21]);
 }
+
+f=fixture();s=f.state;
+s.recordPreviewPosition({name:'screen'},'preview:window:first',10.4,20.7,300,1.5);
+assert.deepEqual(f.calls.at(-1),['request',{action:'position',monitor:'static:screen',key:'preview:window:first',point:[10,21,300,1.5],epoch:1}]);
+assert.equal(s.positionPending('preview:window:first'),true);
+s.lifecycleStatus({state:'position',epoch:1,result:{ok:true,positions:{screen:{saved:[10,21,300,1.5]}}}});
+assert.equal(s.positionPending('preview:window:first'),false);
+assert.equal(s.pendingRefresh,false);
+assert.deepEqual(plain(s.snapshot.positions.screen.saved),[10,21,300,1.5]);
+s.enqueue(['list']);
+assert.deepEqual(f.calls.at(-1),['request',{action:'list',epoch:2}]);
+s.lifecycleStatus({state:'position',epoch:1,result:{ok:true,positions:{}}});
+assert.equal(s.requestInFlight,true,'An old response completed a newer request');
+s.lifecycleStatus({state:'list',epoch:2,result:{ok:true,windows:[first]}});
+assert.deepEqual(plain(s.snapshot.windows),[first]);
+assert.equal(s.worker.running,false);
 console.log('Staged preview actions: fresh hover selection, terminal icons, acknowledged release, stale geometry cleanup, immutable restoration data, newest/FIFO and independent positions passed');

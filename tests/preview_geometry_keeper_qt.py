@@ -144,7 +144,7 @@ ShellRoot {
           queue=[];dispatched=0
           requestPreviewAspect("first",2,"width",false)
           check(dispatched===1 && !previewGeometryFlush.running,"Immediate waited for a timer")
-          runningArgs=queue[0];queue=[];geometryInFlight=true
+          runningArgs=queue[0];queue=[];requestInFlight=true
           for(let i=1;i<=20;i++) requestPreviewAspect("first",2+i/10,"width",false)
           check(queue.length===1 && Number(queue[0][2])===4,"Immediate queued outdated targets")
           requestPreviewAspect("first",4.4,"width",true)

@@ -11,7 +11,7 @@ import unittest
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "controller"))
-from stash import Stash, Hyprland, SPECIAL, LEGACY_SPECIAL, PREFIX, PLUGIN, DEFAULTS, LOCAL_SHORTCUT_DEFAULTS, atomic_json, eligible, lua, restored_geometry, main
+from stash import Stash, Hyprland, SocketHyprland, SPECIAL, LEGACY_SPECIAL, PREFIX, PLUGIN, DEFAULTS, LOCAL_SHORTCUT_DEFAULTS, atomic_json, eligible, lua, restored_geometry, main
 import shortcuts
 from bridge_runtime import BUSY, bridge_gate
 
@@ -211,6 +211,48 @@ class ControllerTests(unittest.TestCase):
     def tearDown(self): self.temp.cleanup()
 
     def settings(self, **values): atomic_json(self.stash.config,dict(plugins=[dict(id=PLUGIN,**values)]))
+
+    def test_socket_ipc_preserves_commands_and_does_not_replay_a_failed_resize(self):
+        hypr = Stash(runtime=self.root/"run").hypr
+        self.assertIsInstance(hypr, SocketHyprland)
+        with patch.dict(os.environ, XDG_RUNTIME_DIR="/run/test", HYPRLAND_INSTANCE_SIGNATURE="session"), \
+                patch("stash.socket.socket") as connect, patch.object(Hyprland, "call") as fallback:
+            client = connect.return_value.__enter__.return_value
+            read = client.makefile.return_value.__enter__.return_value.read
+            read.side_effect = [b'[]', b'[]\n\n\n[{}]', b'[]\n\n\n[]\n\n\n[]', b'ok', b'error: stale source', TimeoutError()]
+            self.assertEqual(hypr.read("clients"), [])
+            client.connect.assert_called_with("/run/test/hypr/session/.socket.sock")
+            client.sendall.assert_called_with(b"j/clients")
+            self.assertEqual(hypr.read_scene(), ([], [{}]))
+            client.sendall.assert_called_with(b"[[BATCH]]j/clients;j/monitors")
+            self.assertEqual(hypr.read_scene(workspaces=True), ([], [], []))
+            client.sendall.assert_called_with(b"[[BATCH]]j/clients;j/monitors;j/workspaces")
+            hypr.eval("check()")
+            client.sendall.assert_called_with(b"/eval check()")
+            with self.assertRaisesRegex(RuntimeError, "stale source"):
+                hypr.call("repl", "resize()")
+            client.sendall.assert_called_with(b"/repl resize()")
+            with self.assertRaises(TimeoutError):
+                hypr.call("repl", "resize()")
+            self.assertEqual(client.sendall.call_count, 6)
+            fallback.assert_not_called()
+
+    def test_window_actions_read_fresh_session_state_and_allow_empty_fold_results(self):
+        hypr = SocketHyprland()
+        with patch.dict(os.environ, XDG_RUNTIME_DIR="/run/test", HYPRLAND_INSTANCE_SIGNATURE="session"), \
+                patch("stash.socket.socket") as connect, patch.object(Hyprland, "call") as fallback:
+            client = connect.return_value.__enter__.return_value
+            read = client.makefile.return_value.__enter__.return_value.read
+            read.side_effect = [b'{}', b'[]', b'[]', b'', b'']
+            for subject in ("activewindow", "monitors", "workspaces"):
+                hypr.read(subject)
+                client.sendall.assert_called_with(("j/"+subject).encode())
+            self.assertEqual(hypr.preview_fold_ready([], False), [])
+            with self.assertRaisesRegex(RuntimeError, "Empty Hyprland reply"):
+                hypr.eval("move()")
+            fallback.assert_not_called()
+            hypr.call("plugin", "load", "bridge.so")
+            fallback.assert_called_once_with("plugin", "load", "bridge.so")
 
     def test_batched_scene_reads_require_all_requested_lists(self):
         hypr = Hyprland()

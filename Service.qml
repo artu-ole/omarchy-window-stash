@@ -98,7 +98,8 @@ Item {
   property int previewGeometrySerial:0
   property int runningGeometryEpoch:0
   property bool runningGeometryReplied:false
-  property bool geometryInFlight:false
+  property bool requestInFlight:false
+  property int requestSerial:0
   readonly property string previewInteractionStamp:JSON.stringify(PreviewInteraction.wire(previewInteractionRequest))
   readonly property InteractionHost previewInteractionWorker:interactionKeeper.item as InteractionHost
   onPreviewInteractionStampChanged:if(previewInteractionWorker) previewInteractionWorker.send()
@@ -142,8 +143,8 @@ Item {
   }
   function lifecycleStatus(value) {
     if (value.owner && value.owner!==lifecycleOwner) return
-    if (value.state==="geometry") {
-      if(geometryInFlight && value.epoch===runningGeometryEpoch) finishGeometry(value.result)
+    if (["geometry","list","position","window"].indexOf(value.state)>=0) {
+      if(requestInFlight && value.epoch===requestSerial) finishRequest(value.result)
       return
     }
     if (value.state==="error") {
@@ -177,7 +178,7 @@ Item {
     stderr:StdioCollector {id:lifecycleStderr}
     onExited:function(code) {
       root.lifecycleReady=false
-      if(root.geometryInFlight) root.finishGeometry(null)
+      if(root.requestInFlight) root.finishRequest(null)
       if (code!==0) {
         root.lifecycleFailureDetail=String(lifecycleStderr.text || root.lifecycleError || "").slice(-1600)
         if(!root.lifecycleError) root.lifecycleError="Window Stash lifecycle support stopped unexpectedly"
@@ -452,7 +453,7 @@ Item {
     Object.keys(previewGeometryStates).forEach(function(id) {
       var state=root.previewGeometryStates[id]
       if(!state.pending || state.nativeRequired || !root.previewGeometryVisible(id) || root.previewGeometryDrafts[id]
-          || ((worker.running || root.geometryInFlight) && root.previewGeometryCommand(root.runningArgs) && root.runningArgs[1]===id)
+          || ((worker.running || root.requestInFlight) && root.previewGeometryCommand(root.runningArgs) && root.runningArgs[1]===id)
           || root.queue.some(function(args) {return root.previewGeometryCommand(args) && args[1]===id})) return
       root.enqueue(["preview-geometry",id])
     })
@@ -648,15 +649,30 @@ Item {
       }
     }
   }
-  function finishGeometry(result) {
-    geometryDeadline.stop()
-    geometryInFlight=false
-    previewGeometryResult(result,runningArgs,runningGeometryEpoch)
+  function finishRequest(result) {
+    requestDeadline.stop()
+    if(previewGeometryCommand(runningArgs)) previewGeometryResult(result,runningArgs,runningGeometryEpoch)
+    else if(!result || !result.ok) lastError=result?.error || "Could not update Window Stash"
+    else if(runningArgs[0]==="list") {
+      snapshot=result
+      Qt.callLater(applyDeferredSettings)
+    } else if(result.positions) snapshot=Object.assign({},snapshot,{positions:result.positions})
+    else {
+      lastError=""
+      if(result.action==="minimized" && result.window && result.window.id===result.id) {
+        const others=snapshot.windows.filter(function(w) {return w.id!==result.id})
+        snapshot=Object.assign({},snapshot,{windows:[result.window].concat(others)})
+      } else if(result.action==="restored") {
+        snapshot=Object.assign({},snapshot,{windows:snapshot.windows.filter(function(w) {return w.id!==result.id})})
+      } else previewFoldResult(result)
+      if(runningArgs[0]!=="recover-focused" || result.action!=="noop") pendingRefresh=true
+    }
+    requestInFlight=false
     Qt.callLater(pump)
   }
-  Timer {id:geometryDeadline;interval:3000;onTriggered:root.finishGeometry(null)}
+  Timer {id:requestDeadline;interval:3000;onTriggered:root.finishRequest(null)}
   function pump() {
-    if (worker.running || geometryInFlight || !lifecycleReady || previewInteractionStopping || bridgeReloadBusy) return
+    if (worker.running || requestInFlight || !lifecycleReady || previewInteractionStopping || bridgeReloadBusy) return
     if (queue.length === 0) {
       if (pendingRefresh) { pendingRefresh = false; enqueue(["list"]) }
       return
@@ -668,17 +684,33 @@ Item {
     runningArgs=args; closeNotified=false
     runningGeometryEpoch=previewGeometryCommand(args) && previewGeometryStates[args[1]] ? previewGeometryStates[args[1]].epoch : 0
     runningGeometryReplied=false
-    // Keep a possible first-use bridge build on the standalone worker.
-    // Once loaded, reuse the running controller for both drags and zoom.
-    if(previewGeometryCommand(args) && (args[0]!=="preview-aspect" || previewShortcut.status.state==="ready" || bridgeSupportStatus.state==="current")) {
-      const request={action:"geometry",epoch:runningGeometryEpoch,id:args[1]}
+    // Reuse the controller for frequent requests. A first-use bridge build
+    // can take longer and stays on the standalone worker.
+    let request=null
+    if(args[0]==="list") request={action:"list"}
+    else if(args[0]==="position" || args[0]==="preview-position") {
+      const point=args.slice(3,6).map(Number)
+      if(args[6]==="--aspect") point.push(Number(args[7]))
+      request={action:"position",monitor:args[1],key:args[2],point:point}
+    } else if(["minimize","restore","restore-last","restore-oldest","recover-focused"].indexOf(args[0])>=0) {
+      request={action:"window",command:args[0]}
+      if(args[0]==="restore") {
+        request.id=args[1]
+        for(let i=2;i<args.length;i+=2) request[args[i].slice(2)]=args[i+1]
+      } else if(args[1]==="--stage") request.stage=true
+    } else if(previewGeometryCommand(args) && (args[0]!=="preview-aspect" || previewShortcut.status.state==="ready" || bridgeSupportStatus.state==="current")) {
+      request={action:"geometry",id:args[1]}
       if(args[0]!=="preview-geometry") {
         request.aspect=Number(args[2])
         request.axis=args[0]==="preview-zoom" ? "height" : args[4]
         if(args[0]==="preview-zoom") request.width=args[3]
       }
-      geometryInFlight=true
-      geometryDeadline.restart()
+    }
+    if(request) {
+      request.epoch=++requestSerial
+      requestInFlight=true
+      requestDeadline.interval=request.action==="window" ? 8000 : 3000
+      requestDeadline.restart()
       lifecycle.write(JSON.stringify(request)+"\n")
       return
     }
@@ -739,7 +771,7 @@ Item {
     return true
   }
   function beginBridgeReload() {
-    if(!bridgeReloadBusy || bridgeReload.running || previewInteractionRequest || previewInteractionStopping || worker.running || geometryInFlight) return
+    if(!bridgeReloadBusy || bridgeReload.running || previewInteractionRequest || previewInteractionStopping || worker.running || requestInFlight) return
     bridgeReloadWait.stop();bridgeReloadWaitDeadline.stop()
     bridgeReloadStage="building"
     bridgeReload.running=true
@@ -1057,7 +1089,7 @@ Item {
     if(typeof id!=="string" || !/^[0-9a-f]{32}$/.test(id) || !lifecycleReady || stopping
         || pendingCloseIds[id] || !snapshot.windows.some(function(window) {return window.id===id && window.phase==="stashed"})) return false
     function sameRestore(args) {return args.length>1 && args[0]==="restore" && args[1]===id}
-    if((worker.running && sameRestore(runningArgs)) || queue.some(sameRestore)) return false
+    if((requestInFlight && sameRestore(runningArgs)) || queue.some(sameRestore)) return false
     var name=focusedScreen()
     if(!screenMonitor(name)) return false
     restorePreviewWindow(id,name)
@@ -1143,7 +1175,7 @@ Item {
   }
   function positionPending(key) {
     function targets(args) { return (args[0]==="position" || args[0]==="preview-position") && args[2]===key }
-    return (worker.running && targets(runningArgs)) || queue.some(targets)
+    return (requestInFlight && targets(runningArgs)) || queue.some(targets)
   }
   function recordPosition(monitor, key, x, y) {
     var owner=key.indexOf("dock:static:")===0 || key.indexOf("folded-preview:")===0 ? Model.staticDockMonitorKey(monitor) : Model.monitorKey(monitor)
@@ -1165,7 +1197,7 @@ Item {
     id: refreshDelay
     interval: 70
     onTriggered: {
-      if (worker.running || root.queue.length) root.pendingRefresh = true
+      if (worker.running || root.requestInFlight || root.queue.length) root.pendingRefresh = true
       else root.enqueue(["list"])
     }
   }
@@ -1184,13 +1216,7 @@ Item {
         try {
           var result = JSON.parse(text)
           if(root.previewGeometryCommand(root.runningArgs)) {root.previewGeometryResult(result,root.runningArgs,root.runningGeometryEpoch);return}
-          if (result.windows) { root.snapshot = result; Qt.callLater(root.applyDeferredSettings) }
-          if (result.action==="minimized" && result.window && result.window.id===result.id) {
-            const others=root.snapshot.windows.filter(function(w) { return w.id!==result.id })
-            root.snapshot=Object.assign({},root.snapshot,{windows:[result.window].concat(others)})
-          } else if (result.action==="restored") {
-            root.snapshot=Object.assign({},root.snapshot,{windows:root.snapshot.windows.filter(function(w) { return w.id!==result.id })})
-          } else root.previewFoldResult(result)
+          root.previewFoldResult(result)
           if (result.action==="close" && result.restored>0) { root.closeContext(); root.closeDialog() }
           if (result.ok === false) {
             var message=result.error || "Window action failed"
@@ -1200,13 +1226,13 @@ Item {
             } else root.lastError=message
             if (root.runningArgs[0]==="close") root.notifyCloseError(root.lastError)
           }
-          else if (!result.windows) {
+          else {
             if (root.runningArgs[0]!=="shortcuts-sync") root.lastError = ""
             else {
               if (root.lastError===root.shortcutSyncError) root.lastError=""
               root.shortcutSyncError=""
             }
-            if (root.runningArgs[0]!=="recover-focused" || result.action!=="noop") root.pendingRefresh=true
+            root.pendingRefresh=true
             if (["shortcut","interaction-exit-shortcut"].indexOf(root.runningArgs[0])>=0 && result.key!==undefined && result.binding!==undefined) {
               var next=Object.assign({},root.snapshot), settings=Object.assign({},root.snapshot.settings)
               settings[result.key]=result.binding; next.settings=settings; root.snapshot=next
@@ -1247,10 +1273,11 @@ Item {
   Connections {
     target: Hyprland
     function onRawEvent(event) {
-      // These gestures change no stash membership. A full list refresh
-      // here would block the next step behind an unrelated controller job.
-      if (!event || event.name.startsWith("window-stash-super-")) return
-      if(event.name==="window-stash-restore") root.restoreNativePreviewWindow(String(event.data || ""))
+      if (!event) return
+      // Input, hover and drop events have their own handlers. Only a
+      // restore can change membership and needs the normal refresh below.
+      if (event.name==="window-stash-restore") root.restoreNativePreviewWindow(String(event.data || ""))
+      else if (event.name.startsWith("window-stash-")) return
       if (event.name==="activewindowv2" && root.snapshot.windows.length) externalActivationDelay.restart()
       if (event.name==="configreloaded") {
         shortcutSyncDelay.restart()
@@ -1295,7 +1322,7 @@ Item {
         clickObserverActive:clickObserver.ready,clickObserverCount:clickObserver.clicks,pressedPointerButtons:Object.keys(root.pressedPointerButtons),
         pointer:{known:root.pointerKnown,tracking:root.pointerTracking,x:root.pointerPosition.x,y:root.pointerPosition.y},
         screens: root.snapshot.monitors.map(function(m) { return m.name }), dialog: root.contextOpen ? "menu" : root.dialogKind, context:{open:root.contextOpen,screen:root.contextScreen,workspace:root.contextWorkspace,ids:root.contextIds}, pendingCloseIds:Object.keys(root.pendingCloseIds), error: root.lastError,
-        queueLength: root.queue.length, controllerBusy: worker.running || root.geometryInFlight,
+        queueLength: root.queue.length, controllerBusy: worker.running || root.requestInFlight,
         surfaces: root.surfaces.map(function(s) { return s.details() })})
     }
     function settings(): void { root.openDialog("settings", root.focusedScreen(), [], null) }

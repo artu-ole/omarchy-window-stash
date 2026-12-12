@@ -193,9 +193,9 @@ class DragKeeper:
                 available = any(target['eligible'] for target in self.validated(targets, always=direct))
             if not available:
                 return dict(state='idle', count=0, dragActive=False, targetId='', dropRevision=0, targetRevision=0)
-        # Compilation happens outside the ledger lock; check everything again
-        # while the lease acquisition is serialized with stash/fold commits.
-        self.bridge.ensure()
+            # Build outside the ledger lock. Validate again under the lock
+            # on acquisition and on every subsequent scene update.
+            self.bridge.ensure()
         operation = self.bridge.operation() if isinstance(self.bridge, PreviewBridge) else contextlib.nullcontext()
         with operation, self.stash.locked():
             settings = self.stash.settings()

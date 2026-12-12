@@ -13,7 +13,7 @@ import time
 import uuid
 
 sys.dont_write_bytecode = True
-from stash import Hyprland, PREFIX, SPECIAL, Stash, lua
+from stash import Hyprland, PREFIX, SocketHyprland, SPECIAL, Stash, lua
 from bridge_runtime import BUSY, bridge_gate
 from bridge_cache import cache_root, verify_artifact
 
@@ -70,7 +70,7 @@ def preview_records(records, clients, wanted, exclude_folded=True):
 
 class PreviewBridge:
     def __init__(self, hypr=None, progress=None, cancelled=None):
-        self.hypr = hypr or Hyprland()
+        self.hypr = hypr or SocketHyprland()
         self.progress = progress or (lambda value: None)
         self.cancelled = cancelled or (lambda: False)
         self.version = (ROOT/'native/version.txt').read_text().strip()
@@ -212,19 +212,20 @@ class PreviewKeeper:
 
     def sync(self, wanted):
         wanted = request_ids(wanted)
-        with self.stash.locked():
-            enabled, matches = self._matches_locked(wanted)
-        if matches:
-            self.bridge.ensure()
-            # Native preparation may compile/load for a while. Recheck folding,
-            # source identity and policy, then serialize the final update with
-            # fold commits so a stale helper cannot revive a hidden capture.
-            with self.bridge.operation() if isinstance(self.bridge, PreviewBridge) else contextlib.nullcontext(), self.stash.locked():
+        if not self.acquired:
+            with self.stash.locked():
                 enabled, matches = self._matches_locked(wanted)
-                if matches:
-                    self.acquired = True
-                    self.bridge.update(self.owner, matches)
-                    return dict(state='ready', ids=[record['id'] for record in matches])
+            if not matches:
+                return dict(state='idle' if enabled else 'disabled', ids=[])
+            self.bridge.ensure()
+        # Recheck after a possible build. Renewals need only this locked
+        # check so a concurrent fold cannot revive a hidden capture.
+        with self.bridge.operation() if isinstance(self.bridge, PreviewBridge) else contextlib.nullcontext(), self.stash.locked():
+            enabled, matches = self._matches_locked(wanted)
+            if matches:
+                self.acquired = True
+                self.bridge.update(self.owner, matches)
+                return dict(state='ready', ids=[record['id'] for record in matches])
         self.close()
         return dict(state='idle' if enabled else 'disabled', ids=[])
 

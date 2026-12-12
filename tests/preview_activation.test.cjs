@@ -24,7 +24,7 @@ function reset() {
   Object.assign(model, {
     lifecycleReady: true, stopping: false, pendingCloseIds: {},
     snapshot: {windows: [{id, phase: 'stashed'}], monitors: [{name: 'HEADLESS-1', focused: true}]}, queue: [],
-    worker: {running: false}, runningArgs: [],
+    requestInFlight:false, runningArgs: [],
     restorePreviewWindow: (...args) => calls.push(args)
   });
 }
@@ -41,7 +41,7 @@ for (const patch of [
   {lifecycleReady: false}, {stopping: true}, {pendingCloseIds: {[id]: true}},
   {snapshot: {windows: []}}, {snapshot: {windows: [{id, phase: 'restoring'}]}},
   {snapshot: {windows: [{id, phase: 'stashed'}], monitors: []}},
-  {worker: {running: true}, runningArgs: ['restore', id, '--monitor', 'HEADLESS-1']},
+  {requestInFlight:true, runningArgs: ['restore', id, '--monitor', 'HEADLESS-1']},
   {queue: [['restore', id]]}
 ]) {
   reset();
@@ -53,4 +53,18 @@ reset();
 model.queue = [['restore', other], ['position', 'HEADLESS-1', 'other', 10, 20]];
 assert.equal(model.restoreNativePreviewWindow(id), true);
 assert.deepEqual(calls, [[id, 'HEADLESS-1']]);
+
+// Native hover, drop and gesture updates must not enqueue full snapshots.
+reset();
+model.root=model;
+model.refresh=()=>calls.push('refresh');
+const raw=source.indexOf('    function onRawEvent(event)');
+assert(raw>=0);
+vm.runInContext(source.slice(raw,source.indexOf('\n    }',raw)+6),model);
+for (const name of ['window-stash-always','window-stash-preview-press','window-stash-drag-target','window-stash-super-zoom'])
+  model.onRawEvent({name,data:id});
+assert.deepEqual(calls,[]);
+model.onRawEvent({name:'window-stash-restore',data:id});
+model.onRawEvent({name:'closewindow'});
+assert.deepEqual(calls,[[id,'HEADLESS-1'],'refresh','refresh']);
 console.log('Preview activation: bounded owned-record intent, current monitor, duplicate/closing/stale rejection and normal restore routing passed');

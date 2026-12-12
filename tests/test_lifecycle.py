@@ -87,25 +87,49 @@ class LifecycleTests(unittest.TestCase):
         with self.keeper.locked():
             return self.keeper._cleanup_locked()
 
-    def test_geometry_ipc_preserves_commands_and_does_not_replay_a_failed_resize(self):
-        hypr = lifecycle.GeometryHyprland()
-        with patch.dict(os.environ, XDG_RUNTIME_DIR="/run/test", HYPRLAND_INSTANCE_SIGNATURE="session"), \
-                patch.object(lifecycle.socket, "socket") as connect, patch.object(lifecycle.Hyprland, "call") as fallback:
-            client = connect.return_value.__enter__.return_value
-            read = client.makefile.return_value.__enter__.return_value.read
-            read.side_effect = [b'[]', b'ok', b'error: stale source', TimeoutError()]
-            self.assertEqual(hypr.read("clients"), [])
-            client.connect.assert_called_with("/run/test/hypr/session/.socket.sock")
-            client.sendall.assert_called_with(b"j/clients")
-            hypr.eval("check()")
-            client.sendall.assert_called_with(b"/eval check()")
-            with self.assertRaisesRegex(RuntimeError, "stale source"):
-                hypr.call("repl", "resize()")
-            client.sendall.assert_called_with(b"/repl resize()")
-            with self.assertRaises(TimeoutError):
-                hypr.call("repl", "resize()")
-            self.assertEqual(client.sendall.call_count, 4)
-            fallback.assert_not_called()
+    def test_list_and_positions_use_current_ledger_and_survive_failed_updates(self):
+        self.keeper.start()
+        key = 'preview:window:first'
+        message = dict(action='position', monitor='screen', key=key, point=[30, 45, 320, 1.5], epoch=1)
+        self.keeper.update(message)
+        positions = dict(screen={key: message['point']})
+        self.assertEqual(self.events[-1], dict(state='position', owner=self.keeper.owner, epoch=1,
+                                               result=dict(ok=True, positions=positions)))
+        self.keeper.update(dict(message, point=[30, 45, 0]))
+        self.assertFalse(self.events[-1]['result']['ok'])
+        self.assertEqual(json.loads(self.stash.positions.read_text()), positions)
+        self.hypr.clients[0]['title'] = 'updated'
+        self.keeper.update(dict(action='list', epoch=3))
+        value = self.events[-1]
+        self.assertEqual((value['state'], value['epoch']), ('list', 3))
+        self.assertEqual(value['result']['positions'], positions)
+        self.assertEqual(value['result']['windows'][0]['title'], 'updated')
+        self.assertEqual(value['result']['windows'][0]['id'], self.ident)
+
+    def test_window_requests_recheck_ownership_and_keep_restore_selectors(self):
+        self.keeper.start()
+        def window(command, **options):
+            self.keeper.update(dict(action='window', command=command, epoch=1, **options))
+            return self.events[-1]['result']
+
+        self.assertEqual(window('recover-focused')['action'], 'noop')
+        self.assertFalse(window('restore', id=self.ident, monitor='eDP-2', workspace='bad')['ok'])
+        self.assertEqual(window('restore', id=self.ident, monitor='eDP-2', workspace='1', to='original')['id'], self.ident)
+        self.assertEqual(window('restore', id=self.ident, monitor='eDP-2', workspace='1')['action'], 'noop')
+        self.hypr.active = '0x1'
+        ident = window('minimize')['id']
+        with patch.object(self.stash, 'restore_oldest', return_value={'ok': True}) as oldest:
+            window('restore-oldest', stage=True)
+            oldest.assert_called_once_with(stage=True)
+        self.assertEqual(window('restore-last')['id'], ident)
+
+    def test_repeated_requests_cannot_recreate_removed_window_records(self):
+        self.keeper.start()
+        self.keeper.update(dict(action='list', epoch=1))
+        self.assertEqual(self.events[-1]['result']['windows'][0]['id'], self.ident)
+        self.stash.path.unlink()
+        self.keeper.update(dict(action='list', epoch=2))
+        self.assertEqual(self.events[-1]['result']['windows'], [])
 
     def test_drag_and_readiness_use_the_running_controller(self):
         self.keeper.start()

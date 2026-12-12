@@ -31,7 +31,7 @@ ShellRoot {
   property int pumps:0
   property bool stopping:false
   property bool lifecycleReady:true
-  property bool geometryInFlight:false
+  property bool requestInFlight:false
   property bool resetBusy:false
   property bool shortcutsBusy:false
   property var previewInteractionRequest:({id:"source",serial:1})

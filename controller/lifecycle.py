@@ -20,7 +20,7 @@ import time
 import uuid
 
 sys.dont_write_bytecode = True
-from stash import CHOICES, DEFAULTS, LOCAL_SHORTCUT_DEFAULTS, PLUGIN, PREFIX, Hyprland, Stash, atomic_json, lua
+from stash import CHOICES, DEFAULTS, LOCAL_SHORTCUT_DEFAULTS, PLUGIN, PREFIX, Hyprland, Stash, atomic_json, lua, workspace_argument
 import shortcuts
 from settings_ui import check_on_start
 
@@ -65,35 +65,14 @@ def valid_preferences(value):
     return result
 
 
-class GeometryHyprland(Hyprland):
-    """Send the usual guarded preview commands without spawning hyprctl per check."""
-    def call(self, *args):
-        if args == ("clients", "-j"):
-            request = "j/clients"
-        elif len(args) == 2 and args[0] in ("eval", "repl"):
-            request = f"/{args[0]} {args[1]}"
-        else:
-            return super().call(*args)
-        path = Path(os.environ["XDG_RUNTIME_DIR"]) / "hypr" / os.environ["HYPRLAND_INSTANCE_SIGNATURE"]
-        with socket.socket(socket.AF_UNIX) as client:
-            client.settimeout(2)
-            client.connect(str(path / ".socket.sock"))
-            client.sendall(request.encode())
-            # Hyprland closes the connection after the complete reply. Never
-            # retry a resize on a partial reply or timeout.
-            with client.makefile("rb") as stream:
-                reply = stream.read().decode().strip()
-        if not reply or reply.startswith("error:"):
-            raise RuntimeError(reply or "Empty Hyprland reply")
-        return reply
-
-
 class LifecycleKeeper:
     def __init__(self, owner=None, stash=None, root=None, emit=None, migrate=None, notifier=None):
         self.owner = owner or uuid.uuid4().hex
         shortcuts._owner(self.owner)
-        self.stash = stash or Stash()
-        self.geometry_stash = stash or Stash(GeometryHyprland())
+        # Keep startup, shortcut management and recovery on the original
+        # hyprctl path, independent of the shell's short request deadlines.
+        self.stash = stash or Stash(Hyprland())
+        self.controller = stash or Stash()
         self.root = Path(root) if root is not None else ROOT
         self.emit = emit or (lambda value: None)
         self.notifier = notifier or (lambda: None)
@@ -283,6 +262,31 @@ class LifecycleKeeper:
         self.emit(value)
         return value
 
+    def _request(self, message):
+        if message["action"] == "geometry":
+            if "aspect" in message:
+                return self.controller.preview_aspect(message["id"], message["aspect"], message["axis"],
+                                                      source_width=message.get("width"))
+            return self.controller.preview_geometry(message["id"])
+        with self.controller.locked():
+            if message["action"] == "list":
+                return self.controller.listing()
+            if message["action"] == "position":
+                positions = self.controller.save_position(message["monitor"], message["key"], message["point"])
+                return dict(ok=True, positions=positions)
+            command = message["command"]
+            if command == "minimize":
+                return self.controller.minimize()
+            if command == "recover-focused":
+                return self.controller.recover_focused()
+            if command in ("restore-last", "restore-oldest"):
+                restore = self.controller.restore_last if command == "restore-last" else self.controller.restore_oldest
+                return restore(stage=message.get("stage") is True)
+            if command == "restore" and message.get("to") in (None, "current", "original"):
+                return self.controller.restore(message["id"], message.get("to"), message["monitor"],
+                                               workspace_argument(message["workspace"]))
+            raise ValueError("Invalid window request")
+
     def update(self, message=None):
         with self.locked():
             if not self.owns():
@@ -305,17 +309,14 @@ class LifecycleKeeper:
                 return {"state": "waiting"}
             if not self.initialized:
                 return self._activate_locked()
-            # The shell coalesces drag and wheel input to one pending target.
-            if message and message.get("action") == "geometry":
+            # Keep frequent shell requests serialized with ownership changes.
+            if message and message.get("action") in ("geometry", "list", "position", "window"):
                 try:
-                    if "aspect" in message:
-                        result = self.geometry_stash.preview_aspect(message["id"], message["aspect"], message["axis"],
-                                                                    source_width=message.get("width"))
-                    else:
-                        result = self.geometry_stash.preview_geometry(message["id"])
-                except (KeyError, OSError, RuntimeError, TypeError, ValueError, subprocess.SubprocessError) as error:
+                    result = self._request(message)
+                except Exception as error:
+                    # A failed controller command must not terminate recovery.
                     result = dict(ok=False, error=str(error))
-                self.emit(dict(state="geometry", owner=self.owner, epoch=message.get("epoch"), result=result))
+                self.emit(dict(state=message["action"], owner=self.owner, epoch=message.get("epoch"), result=result))
                 return {"state": "active"}
             self.checkpoint()
             force = isinstance(message, dict) and message.get("action") == "sync"

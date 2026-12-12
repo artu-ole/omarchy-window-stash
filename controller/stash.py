@@ -8,6 +8,7 @@ import math
 import os
 from pathlib import Path
 import re
+import socket
 import subprocess
 import sys
 import tempfile
@@ -503,9 +504,35 @@ return '{"size":['..tostring(width)..','..tostring(height)..'],"ready":'..tostri
         return next((c for c in self.read("clients") if c["address"] == address), None)
 
 
+class SocketHyprland(Hyprland):
+    """Run frequent guarded commands without spawning hyprctl per check."""
+    def call(self, *args):
+        if len(args) == 2 and args[1] == "-j" and args[0] in ("activewindow", "clients", "monitors", "workspaces"):
+            request = "j/" + args[0]
+        elif len(args) == 2 and args[0] == "--batch":
+            request = "[[BATCH]]" + args[1]
+        elif len(args) == 2 and args[0] in ("eval", "repl"):
+            request = f"/{args[0]} {args[1]}"
+        else:
+            return super().call(*args)
+        path = Path(os.environ["XDG_RUNTIME_DIR"]) / "hypr" / os.environ["HYPRLAND_INSTANCE_SIGNATURE"]
+        with socket.socket(socket.AF_UNIX) as client:
+            client.settimeout(2)
+            client.connect(str(path / ".socket.sock"))
+            client.sendall(request.encode())
+            # Hyprland closes the connection after the complete reply. Never
+            # retry a command on a partial reply or timeout.
+            with client.makefile("rb") as stream:
+                reply = stream.read().decode().strip()
+        # A read-only repl query can return an empty string, e.g. no foldable IDs.
+        if reply.startswith("error:") or (not reply and args[0] != "repl"):
+            raise RuntimeError(reply or "Empty Hyprland reply")
+        return reply
+
+
 class Stash:
     def __init__(self, hypr=None, runtime=None, config=None, state_home=None):
-        self.hypr = hypr or Hyprland()
+        self.hypr = hypr or SocketHyprland()
         signature = os.environ.get("HYPRLAND_INSTANCE_SIGNATURE", "")
         if runtime is None and not signature:
             raise RuntimeError("Run Window Stash inside a Hyprland session")
@@ -520,7 +547,9 @@ class Stash:
         self.directory.mkdir(parents=True, exist_ok=True, mode=0o700)
         with (self.directory / "lock").open("a") as lock:
             fcntl.flock(lock, fcntl.LOCK_EX)
-            self.state = read_json(self.path, self.state)
+            # A long-lived helper must never recreate a removed ledger from
+            # the previous request's cached window identities.
+            self.state = read_json(self.path, {"version": 1, "windows": []})
             if not self.path.exists():
                 self.save()
             yield self
@@ -1061,6 +1090,27 @@ if w and ws and ws.tiled_layout == "scrolling" then
 end''' % (lua("address:"+address), lua(destination), lua(column_width), lua(width))
         self.hypr.eval((owned_window_guard(expected) if expected else "") + code)
 
+    def save_position(self, monitor, key, point):
+        """Store an icon or preview placement under the session ledger lock."""
+        if not isinstance(monitor, str) or not isinstance(key, str) or not isinstance(point, list) or len(point) not in (2, 3, 4):
+            raise ValueError("Invalid placement")
+        if len(point) == 2:
+            if not all(type(v) in (float, int) and math.isfinite(v) for v in point):
+                raise ValueError("Invalid icon coordinates")
+        else:
+            if not key.startswith("preview:") or not key.removeprefix("preview:"):
+                raise ValueError("Floating preview positions require a preview: key")
+            x, y, width = point[:3]
+            if not (all(type(v) is int for v in point[:3]) and abs(x) <= 1_000_000 and abs(y) <= 1_000_000
+                    and 1 <= width <= 1_000_000):
+                raise ValueError("Preview coordinates must be within ±1000000 and width within 1–1000000 pixels")
+            if len(point) == 4:
+                preview_aspect(point[3])
+        positions = read_json(self.positions, {})
+        positions.setdefault(monitor, {})[key] = point
+        atomic_json(self.positions, positions)
+        return positions
+
     def listing(self):
         clients, monitors, workspaces = self.snapshot()
         self.reconcile(clients)
@@ -1345,23 +1395,13 @@ def main(argv=None):
             elif args.command == "close": result=stash.close(args.ids,args.monitor,args.workspace)
             elif args.command == "close-all": result=stash.close_all(args.monitor,args.workspace)
             elif args.command == "rebase": result=stash.rebase(args.old,args.new)
-            elif args.command == "position":
-                positions=read_json(stash.positions,{})
-                positions.setdefault(args.monitor,{})[args.key]=[args.x,args.y]
-                atomic_json(stash.positions,positions)
-                result=dict(ok=True)
-            elif args.command == "preview-position":
-                if not args.key.startswith("preview:") or not args.key.removeprefix("preview:"):
-                    raise ValueError("Floating preview positions require a preview: key")
-                if not (-1_000_000 <= args.x <= 1_000_000 and -1_000_000 <= args.y <= 1_000_000
-                        and 1 <= args.width <= 1_000_000):
-                    raise ValueError("Preview coordinates must be within ±1000000 and width within 1–1000000 pixels")
-                positions=read_json(stash.positions,{})
-                point = [args.x,args.y,args.width]
-                if args.aspect is not None:
-                    point.append(preview_aspect(args.aspect))
-                positions.setdefault(args.monitor,{})[args.key]=point
-                atomic_json(stash.positions,positions)
+            elif args.command in ("position", "preview-position"):
+                point = [args.x, args.y]
+                if args.command == "preview-position":
+                    point.append(args.width)
+                    if args.aspect is not None:
+                        point.append(args.aspect)
+                stash.save_position(args.monitor, args.key, point)
                 result=dict(ok=True)
             else: result=stash.listing()
         print(json.dumps(result, ensure_ascii=False))
