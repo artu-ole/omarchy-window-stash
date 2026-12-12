@@ -51,6 +51,7 @@ extern "C" {
 #include <cmath>
 #include <cstdint>
 #include <deque>
+#include <format>
 #include <dlfcn.h>
 #include <limits>
 #include <optional>
@@ -111,9 +112,18 @@ struct DragTarget {
     uint32_t order = 0;
     bool eligible = false;
 };
+struct InputPolicy {
+    bool keyboard = false;
+    bool constrainFullscreen = true;
+    int fps = 60;
+    xkb_keysym_t exitSymbol = XKB_KEY_NoSymbol;
+    uint32_t exitModifiers = 0;
+    bool operator==(const InputPolicy&) const = default;
+};
 struct DragTargetLease {
     Clock::time_point expires;
     std::vector<DragTarget> targets;
+    std::optional<InputPolicy> always = std::nullopt;
 };
 struct DragDestination {
     Identity identity;
@@ -134,6 +144,7 @@ struct DesktopFullscreenRequest {
 };
 struct Interaction {
     std::string owner;
+    std::string sceneOwner;
     Identity identity;
     CBox rect;
     std::vector<CBox> excludeRects;
@@ -195,6 +206,8 @@ struct FullscreenTransition {
 };
 struct EndedInteraction {
     std::string owner;
+    std::string sceneOwner;
+    std::string monitor;
     std::string id;
     std::string reason;
     Identity source;
@@ -275,6 +288,15 @@ uint64_t preventedSuspends = 0;
 auto frameInterval = FRAME_TIME;
 std::optional<Interaction> interaction;
 std::deque<EndedInteraction> endedInteractions;
+struct HoverTarget {
+    std::string owner;
+    Identity identity;
+};
+std::optional<HoverTarget> alwaysHover;
+std::optional<Vector2D> routedPointer;
+uint64_t alwaysRevision = 0;
+uint64_t alwaysSession = 0;
+std::set<uint32_t> ordinaryButtons;
 std::set<uint32_t> releasedButtons;
 // These presses were delivered normally to Qt management controls. Preserve
 // their compositor implicit grab until every physical release, even after the
@@ -909,6 +931,14 @@ void postPreviewEvent(const std::string& name, const std::string& data) {
         socket->postEvent({name, data});
 }
 
+void notifyAlways(const std::string& owner) {
+    if (owner.empty())
+        return;
+    const auto activeId = interaction && interaction->sceneOwner == owner ? interaction->identity.id : "";
+    const auto hoverId = alwaysHover && alwaysHover->owner == owner ? alwaysHover->identity.id : "";
+    postPreviewEvent("window-stash-always", owner + "," + std::to_string(++alwaysRevision) + "," + activeId + "," + hoverId);
+}
+
 bool keybindEvent(CKeybindManager* manager, std::any data, SP<IKeyboard> keyboard) {
     // A deferred physical release belongs to the same original application,
     // even if an exit already restored ordinary keyboard focus. This also keeps
@@ -1048,6 +1078,9 @@ void rememberEnd(const std::string& owner, const std::string& id, const std::str
     ended.id = id;
     ended.reason = reason;
     if (previous) {
+        ended.sceneOwner = previous->sceneOwner;
+        if (const auto monitor = previous->monitor.lock())
+            ended.monitor = monitor->m_name;
         ended.source = previous->identity;
         ended.children = previous->pendingChildren;
         ended.initialWindows = previous->initialWindows;
@@ -1112,6 +1145,7 @@ void endInteraction(const std::string& reason, bool refocus) {
         g_pInputManager->refocus();
     changingKeyboardFocus = false;
     endingInteraction = false;
+    notifyAlways(previous.sceneOwner);
 }
 
 bool restoreReason(const std::string& reason) {
@@ -1547,18 +1581,15 @@ struct InputPoint {
     Vector2D root;
 };
 
-InputPoint inputPoint(const Vector2D& global) {
-    if (!interaction)
-        return {};
-    const auto window = interaction->identity.window.lock();
+InputPoint inputPoint(const Vector2D& global, const Identity& identity, const CBox& rect, const Interaction* session = nullptr) {
+    const auto window = identity.window.lock();
     if (!window || !window->wlSurface() || !window->wlSurface()->resource())
         return {};
     const auto root = window->wlSurface()->resource();
     const auto size = window->size(Desktop::View::IGeometric::GEOMETRIC_CURRENT);
     if (size.x <= 0 || size.y <= 0)
         return {};
-    Vector2D point = {(global.x - interaction->rect.x) * size.x / interaction->rect.w,
-                      (global.y - interaction->rect.y) * size.y / interaction->rect.h};
+    Vector2D point = {(global.x - rect.x) * size.x / rect.w, (global.y - rect.y) * size.y / rect.h};
     Vector2D rootPoint = point;
     if (BridgeView::xdgSurface(window))
         rootPoint += BridgeView::xdgSurface(window)->m_current.geometry.pos();
@@ -1566,9 +1597,9 @@ InputPoint inputPoint(const Vector2D& global) {
         rootPoint *= BridgeView::x11Scale(window);
     // The implicit grab keeps its exact surface until every button is released,
     // including when a text selection or slider leaves the miniature's bounds.
-    if (!interaction->buttons.empty()) {
-        const auto grabbed = interaction->grab.lock();
-        return {grabbed, rootPoint - interaction->grabOffset, rootPoint};
+    if (session && !session->buttons.empty()) {
+        const auto grabbed = session->grab.lock();
+        return {grabbed, rootPoint - session->grabOffset, rootPoint};
     }
     if (BridgeView::popups(window)) {
         const auto sourceGlobal = window->position(Desktop::View::IGeometric::GEOMETRIC_CURRENT) + point;
@@ -1582,6 +1613,10 @@ InputPoint inputPoint(const Vector2D& global) {
     }
     const auto found = root->at(rootPoint, true);
     return {found.first, found.second, rootPoint};
+}
+
+InputPoint inputPoint(const Vector2D& global) {
+    return interaction ? inputPoint(global, interaction->identity, interaction->rect, &*interaction) : InputPoint{};
 }
 
 bool focusPoint(const Vector2D& global, uint32_t time) {
@@ -1689,12 +1724,8 @@ struct DragHit {
     Vector2D local;
 };
 
-DragHit dragHitAt(const Vector2D& global) {
-    if (!dragDropSupported || reloadPending || cancellingDrag || g_pSessionLockManager->isSessionLocked()
-        || hasExclusiveKeyboardLayer())
-        return {};
+const DragTarget* frontTarget(const Vector2D& global, std::string& frontOwner) {
     const DragTarget* front = nullptr;
-    std::string frontOwner;
     const auto now = Clock::now();
     for (const auto& [owner, lease] : dragTargetOwners) {
         if (lease.expires <= now)
@@ -1710,9 +1741,20 @@ DragHit dragHitAt(const Vector2D& global) {
         }
     }
     // Select foreground before eligibility. A title, cover, busy card or
-    // stale frame must never allow a drop into a window behind it.
-    if (!front || !dragTargetAvailable(*front) || !dragTargetPhysicallyVisible(*front, global) || !front->rect.containsPoint(global)
+    // stale frame must never expose an application behind it.
+    if (!front || !front->identity || !front->eligible || !front->rect.containsPoint(global)
         || std::any_of(front->excluded.begin(), front->excluded.end(), [&](const auto& rect) { return rect.containsPoint(global); }))
+        return nullptr;
+    return dragTargetPhysicallyVisible(*front, global) ? front : nullptr;
+}
+
+DragHit dragHitAt(const Vector2D& global) {
+    if (!dragDropSupported || reloadPending || cancellingDrag || g_pSessionLockManager->isSessionLocked()
+        || hasExclusiveKeyboardLayer())
+        return {};
+    std::string frontOwner;
+    const auto front = frontTarget(global, frontOwner);
+    if (!front || !dragTargetAvailable(*front))
         return {};
     const auto identity = *front->identity;
     const auto window = identity.window.lock();
@@ -1732,6 +1774,124 @@ DragHit dragHitAt(const Vector2D& global) {
     if (!found.first)
         return {};
     return {DragDestination{identity, front->rect, frontOwner, found.first}, found.second};
+}
+
+bool pendingAlwaysHandoff(const EndedInteraction& ended) {
+    return !ended.sceneOwner.empty() && ended.restoreRequested && !ended.handedOff && ended.handoffDeadline > Clock::now();
+}
+
+const DragTarget* alwaysTarget(const Vector2D& position, std::string& owner) {
+    if (dragTargetOwners.empty() || (interaction && interaction->sceneOwner.empty())
+        || std::none_of(dragTargetOwners.begin(), dragTargetOwners.end(), [](const auto& entry) { return entry.second.always.has_value(); })
+        || endingInteraction || reloadPending
+        || !ordinaryButtons.empty() || !releasedButtons.empty() || hasExclusiveKeyboardLayer()
+        || g_pSessionLockManager->isSessionLocked() || g_pInputManager->isConstrained()
+        || g_layoutManager->dragController()->target() || protocolDragActive())
+        return nullptr;
+    const auto target = frontTarget(position, owner);
+    if (!target || !dragTargetOwners.at(owner).always || !validDragIdentity(*target->identity)
+        || !sourceGeometryDetails(*target->identity).ready)
+        return nullptr;
+    const auto monitor = target->monitor.lock();
+    const auto window = target->identity->window.lock();
+    if (!monitor || !monitor->m_dpmsStatus || !State::monitorState()->contains(monitor)
+        || (g_pSeatManager->m_seatGrab && g_pSeatManager->m_seatGrab->m_pointer && !ownsPopupGrab(window)))
+        return nullptr;
+    if (std::any_of(endedInteractions.begin(), endedInteractions.end(), [&](const auto& ended) {
+        return ended.id == target->identity->id && pendingAlwaysHandoff(ended);
+    }))
+        return nullptr;
+    return target;
+}
+
+PHLMONITOR alwaysPointerMonitor(const Vector2D& position) {
+    std::string owner;
+    const auto target = alwaysTarget(position, owner);
+    return target ? target->monitor.lock() : nullptr;
+}
+
+void setAlwaysHover(const std::string& owner, const DragTarget* target) {
+    if (alwaysHover && target && alwaysHover->owner == owner && alwaysHover->identity.id == target->identity->id)
+        return;
+    if (!alwaysHover && !target)
+        return;
+    const auto previous = alwaysHover ? alwaysHover->owner : "";
+    alwaysHover = target ? std::optional<HoverTarget>{{owner, *target->identity}} : std::nullopt;
+    if (previous != owner)
+        notifyAlways(previous);
+    if (target || previous == owner)
+        notifyAlways(owner);
+}
+
+void releaseAlwaysHover() {
+    if (!alwaysHover)
+        return;
+    const auto previous = alwaysHover->identity;
+    setAlwaysHover("", nullptr);
+    if (!g_pSeatManager || !g_pInputManager || (interaction && !interaction->buttons.empty())
+        || protocolDragActive() || !surfaceOwnedBy(previous, g_pSeatManager->m_state.pointerFocus.lock()))
+        return;
+    g_pSeatManager->setPointerFocus(nullptr, {});
+    if (g_pSessionLockManager->isSessionLocked() || !ordinaryButtons.empty() || !managementButtons.empty() || superClickGesture)
+        return;
+#if STASH_HYPRLAND_057
+    g_pInputManager->refocusPointer();
+#else
+    g_pInputManager->simulateMouseMovement();
+#endif
+}
+
+void startInteraction(const Identity& identity, const std::string& owner, const InputPolicy& policy) {
+    if (!policy.constrainFullscreen)
+        clearConstrainedFullscreen(identity.id);
+    interaction.emplace();
+    interaction->owner = owner;
+    interaction->identity = identity;
+    interaction->previousWindow = Desktop::focusState()->window();
+    interaction->previousSurface = g_pSeatManager->m_state.keyboardFocus;
+    interaction->keyboardSurface = identity.window->wlSurface()->resource();
+    for (const auto& window : Desktop::windowState()->windows())
+        if (BridgeView::mappedWindow(window))
+            interaction->initialWindows.insert(BridgeView::stableId(window));
+    interaction->fps = policy.fps;
+    interaction->keyboard = policy.keyboard && !identity.window->m_ruleApplicator->noFocus().valueOrDefault();
+    interaction->constrainFullscreen = policy.constrainFullscreen;
+    interaction->exitSymbol = policy.exitSymbol;
+    interaction->exitModifiers = policy.exitModifiers;
+}
+
+void startAlwaysInteraction(const DragTarget& target, const std::string& owner) {
+    const auto& lease = dragTargetOwners.at(owner);
+    const auto policy = *lease.always;
+    if (policy.constrainFullscreen && fullscreenWindows.size() >= MAX_WINDOWS && !fullscreenWindows.contains(target.identity->id))
+        return;
+    startInteraction(*target.identity, owner.substr(0, 16) + std::format("{:016x}", ++alwaysSession), policy);
+    interaction->sceneOwner = owner;
+    interaction->rect = target.rect;
+    interaction->monitor = target.monitor;
+    interaction->excludeRects = target.excluded;
+    interaction->expires = lease.expires;
+    notifyAlways(owner);
+}
+
+void renewAlwaysInteraction(const std::string& owner) {
+    if (!interaction || interaction->sceneOwner != owner)
+        return;
+    const auto lease = dragTargetOwners.find(owner);
+    if (lease != dragTargetOwners.end() && lease->second.always) {
+        const auto& targets = lease->second.targets;
+        const auto target = std::find_if(targets.begin(), targets.end(), [&](const auto& entry) {
+            return entry.eligible && entry.identity && entry.identity->id == interaction->identity.id
+                && entry.monitor == interaction->monitor && sameWindow(*entry.identity, interaction->identity.window.lock().get(), true);
+        });
+        if (target != targets.end()) {
+            interaction->rect = target->rect;
+            interaction->excludeRects = target->excluded;
+            interaction->expires = lease->second.expires;
+            return;
+        }
+    }
+    endInteraction("preview-unavailable");
 }
 
 bool consumeDragActivation(const PHLWINDOW& candidate, bool explicitFocus) {
@@ -1877,12 +2037,12 @@ void dragStart(CWLDataDeviceProtocol* protocol, WP<CWLDataSourceResource> source
     synchronize();
 }
 
-bool superClickBlocked(bool continuing = false) {
+bool superClickBlocked() {
     return endingInteraction || reloadPending || g_pSessionLockManager->isSessionLocked()
         || hasExclusiveKeyboardLayer() || g_pInputManager->isConstrained()
         || g_layoutManager->dragController()->target()
-        || !releasedButtons.empty() || !managementButtons.empty()
-        || (interaction && (!interaction->buttons.empty() || (!continuing && contentHit(g_pInputManager->getMouseCoordsInternal()))))
+        || !releasedButtons.empty() || !managementButtons.empty() || !ordinaryButtons.empty()
+        || (interaction && !interaction->buttons.empty())
 #if STASH_HYPRLAND_057
         || std::ranges::any_of(Keybinds::mgr()->inputState().pressed(), [](const auto& input) {
             return input.key.event && input.key.event->starts_with("mouse:");
@@ -1905,26 +2065,13 @@ bool superClickSurfaceValid(const SP<CWLSurfaceResource>& surface) {
 SP<CWLSurfaceResource> superClickSurface() {
     if (superClickBlocked())
         return nullptr;
-    // A different miniature may be selected while one source is interactive.
-    // Its actual layer focus must be outside that source's content/grab; leave
-    // the old lease intact until Qt completes the ordinary replacement queue.
-    const auto surface = g_pSeatManager->m_state.pointerFocus.lock();
-    return superClickSurfaceValid(surface) ? surface : nullptr;
-}
-
-SP<CWLSurfaceResource> superResizeSurface() {
-    // Unlike activation, an explicit management chord may start inside the
-    // currently interactive image. The application still must have no implicit
-    // grab or held input; frontend acknowledgement owns the actual pause.
-    if (superClickBlocked(true))
-        return nullptr;
     const auto focus = g_pSeatManager->m_state.pointerFocus.lock();
     if (superClickSurfaceValid(focus))
         return focus;
     const auto position = g_pInputManager->getMouseCoordsInternal();
-    if (!contentHit(position) || !validateInteraction())
-        return nullptr;
-    const auto monitor = interaction->monitor.lock();
+    auto monitor = alwaysPointerMonitor(position);
+    if (!monitor && contentHit(position) && validateInteraction())
+        monitor = interaction->monitor.lock();
     if (!monitor)
         return nullptr;
     // Application input redirects seat focus to a hidden source. Resolve the
@@ -1969,11 +2116,13 @@ bool setResizeCursor(uint32_t serial, const std::string& corner) {
     }
     if (superClickGesture->cancelled || superClickGesture->resizeCursorDeclined
         || (superClickGesture->button != 272 && superClickGesture->button != 273)
-        || superClickBlocked(true) || !superClickSurfaceValid(superClickGesture->surface.lock())
+        || superClickBlocked() || !superClickSurfaceValid(superClickGesture->surface.lock())
         || !Pointer::Cursor::overrideController)
         return false;
     std::string shape;
-    if (corner == "top-left" || corner == "bottom-right")
+    if (corner == "move" && superClickGesture->button == 272)
+        shape = "grabbing";
+    else if (corner == "top-left" || corner == "bottom-right")
         shape = "nwse-resize";
     else if (corner == "top-right" || corner == "bottom-left")
         shape = "nesw-resize";
@@ -2002,13 +2151,13 @@ void superClickMotion(const Vector2D& position, bool report = false) {
     gesture.maximumDisplacement = std::max(gesture.maximumDisplacement,
         std::hypot(position.x - gesture.position.x, position.y - gesture.position.y));
     const auto surface = gesture.surface.lock();
-    if (!surface || superClickBlocked(true) || !superClickSurfaceValid(surface)) {
+    if (!surface || superClickBlocked() || !superClickSurfaceValid(surface)) {
         cancelSuperClick();
         return;
     }
     // The physical press belongs to this exact layer until release, even if a
     // fast corner drag outruns its input region. Focus loss still invalidates a
-    // click; only Qt's pinned resize target may use the continuing motion stream.
+    // click; Qt's pinned move or resize target owns the continuing motion stream.
     if (g_pSeatManager->m_state.pointerFocus.lock() != surface)
         gesture.clickCancelled = true;
     if (report)
@@ -2044,7 +2193,7 @@ bool superClickButton(const IPointer::SButtonEvent& event, Event::SCallbackInfo&
     // do not receive reliable keyboard-modifier updates through Qt.
     if ((static_cast<uint32_t>(g_pInputManager->getModsFromAllKBs()) & 77U) != 64U)
         return false;
-    const auto surface = event.button == 273 ? superResizeSurface() : superClickSurface();
+    const auto surface = superClickSurface();
     if (!surface)
         return false;
     if (++superClickSerial == 0)
@@ -2074,6 +2223,7 @@ bool managementButton(const IPointer::SButtonEvent& event, Event::SCallbackInfo&
 }
 
 void mouseMove(const Vector2D& global, Event::SCallbackInfo& info) {
+    routedPointer.reset();
     if (protocolDragActive() || cancellingDrag)
         return; // The compositor owns real DND hit-testing and data-device motion.
     superClickMotion(global, true);
@@ -2085,10 +2235,31 @@ void mouseMove(const Vector2D& global, Event::SCallbackInfo& info) {
             info.cancelled = true;
         return;
     }
+    if (!interaction || interaction->buttons.empty()) {
+        std::string scene;
+        const auto target = alwaysTarget(global, scene);
+        setAlwaysHover(scene, target);
+        if (target) {
+            const auto point = inputPoint(global, *target->identity, target->rect);
+            if (point.surface) {
+                info.cancelled = true;
+                routedPointer = global;
+                g_pSeatManager->setPointerFocus(point.surface, point.local);
+                if (g_pSeatManager->m_state.pointerFocus.lock() != point.surface)
+                    return;
+                g_pSeatManager->sendPointerMotion(eventTime(), point.local);
+                g_pSeatManager->sendPointerFrame();
+            }
+            return;
+        }
+        if (interaction && !interaction->sceneOwner.empty())
+            return; // Normal compositor motion over chrome or a different surface.
+    }
     if (!validateInteraction() || (!contentHit(global) && interaction->buttons.empty()))
         return;
     const auto owner = interaction->owner;
     info.cancelled = true;
+    routedPointer = global;
     if (!focusPoint(global, eventTime())) {
         if (currentOwner(owner))
             endInteraction("surface-unavailable");
@@ -2099,6 +2270,18 @@ void mouseMove(const Vector2D& global, Event::SCallbackInfo& info) {
 }
 
 void mouseButton(const IPointer::SButtonEvent& event, Event::SCallbackInfo& info) {
+    // A real desktop press retains its implicit grab when entering a preview.
+    // Preview-owned presses are cancelled below before the compositor sees them.
+    struct TrackButton {
+        const IPointer::SButtonEvent& event;
+        Event::SCallbackInfo& info;
+        ~TrackButton() {
+            if (event.state == WL_POINTER_BUTTON_STATE_RELEASED)
+                ordinaryButtons.erase(event.button);
+            else if (!info.cancelled)
+                ordinaryButtons.insert(event.button);
+        }
+    } track{event, info};
     if (protocolDragActive() || cancellingDrag) {
         if (interaction && event.state == WL_POINTER_BUTTON_STATE_RELEASED) {
             interaction->buttons.erase(event.button);
@@ -2115,9 +2298,30 @@ void mouseButton(const IPointer::SButtonEvent& event, Event::SCallbackInfo& info
         info.cancelled = true;
         return;
     }
+    const auto position = g_pInputManager->getMouseCoordsInternal();
+    const bool pressed = event.state == WL_POINTER_BUTTON_STATE_PRESSED;
+    if (pressed && (!interaction || interaction->buttons.empty())) {
+        std::string scene;
+        auto target = alwaysTarget(position, scene);
+        if (target)
+            setAlwaysHover(scene, target);
+        else
+            releaseAlwaysHover();
+        if (target && interaction && (interaction->sceneOwner != scene || interaction->identity.id != target->identity->id
+                || interaction->monitor != target->monitor)) {
+            endInteraction("replaced");
+            target = alwaysTarget(position, scene); // Ending may dismiss a popup or change the scene.
+            setAlwaysHover(scene, target);
+        }
+        if (target && !interaction)
+            startAlwaysInteraction(*target, scene);
+        if (!target && interaction && !interaction->sceneOwner.empty()) {
+            endInteraction("outside-click");
+            return;
+        }
+    }
     if (!validateInteraction())
         return;
-    const auto position = g_pInputManager->getMouseCoordsInternal();
     if (!contentHit(position) && interaction->buttons.empty()) {
         // These rectangles belong to our own management controls. Their Qt
         // press/release sequence must complete before the selected action ends
@@ -2127,10 +2331,10 @@ void mouseButton(const IPointer::SButtonEvent& event, Event::SCallbackInfo& info
         return;
     }
     const auto owner = interaction->owner;
-    const bool pressed = event.state == WL_POINTER_BUTTON_STATE_PRESSED;
     if (!pressed && !interaction->buttons.contains(event.button))
         return; // Never retarget a press delivered through another surface.
     info.cancelled = true;
+    routedPointer = position.floor();
     const auto undelivered = [&] {
         if (pressed)
             releasedButtons.insert(event.button);
@@ -2195,38 +2399,43 @@ void mouseButton(const IPointer::SButtonEvent& event, Event::SCallbackInfo& info
 }
 
 void mouseAxis(const IPointer::SAxisEvent& event, Event::SCallbackInfo& info) {
-    if (!managementButtons.empty() || superClickGesture)
-        return;
-    if (!validateInteraction())
+    if (!managementButtons.empty() || superClickGesture || protocolDragActive())
         return;
     const auto position = g_pInputManager->getMouseCoordsInternal();
-    if (!contentHit(position) && interaction->buttons.empty())
+    std::string scene;
+    const auto target = interaction && !interaction->buttons.empty() ? nullptr : alwaysTarget(position, scene);
+    if (target)
+        setAlwaysHover(scene, target);
+    else if (!validateInteraction() || (interaction->buttons.empty()
+             && (!interaction->sceneOwner.empty() || !contentHit(position))))
         return;
-    const auto point = inputPoint(position);
+    const auto point = target ? inputPoint(position, *target->identity, target->rect) : inputPoint(position);
     if (!point.surface)
         return;
-    const auto owner = interaction->owner;
+    const auto owner = interaction && (!target || target->identity->id == interaction->identity.id) ? interaction->owner : "";
     info.cancelled = true;
     // A wheel frame is an axis frame, not a newly synthesized mouse movement.
     // Flush a changed focus before delivering its first axis; stable focus must
     // retain the same event ordering as the compositor's ordinary wheel path.
     if (g_pSeatManager->m_state.pointerFocus != point.surface) {
         g_pSeatManager->setPointerFocus(point.surface, point.local);
-        if (!currentOwner(owner))
+        if (g_pSeatManager->m_state.pointerFocus != point.surface)
             return;
         g_pSeatManager->sendPointerMotion(event.timeMs, point.local);
         g_pSeatManager->sendPointerFrame();
     }
-    interaction->lastLocal = point.local;
-    interaction->lastGlobal = position;
     const auto discrete = event.deltaDiscrete == 0 ? 0 : (event.deltaDiscrete > 0 ? 1 : -1);
-    interaction->lastAxisDelta = event.delta;
-    interaction->lastAxisDiscrete = event.deltaDiscrete;
-    interaction->lastAxisSource = event.source;
     g_pSeatManager->sendPointerAxis(event.timeMs, event.axis, event.delta, discrete, event.deltaDiscrete,
                                   event.source, event.relativeDirection);
     g_pSeatManager->sendPointerFrame();
-    ++interaction->axisEvents;
+    if (currentOwner(owner)) {
+        interaction->lastLocal = point.local;
+        interaction->lastGlobal = position;
+        interaction->lastAxisDelta = event.delta;
+        interaction->lastAxisDiscrete = event.deltaDiscrete;
+        interaction->lastAxisSource = event.source;
+        ++interaction->axisEvents;
+    }
 }
 
 void suspend(CWindow* window, bool requested) {
@@ -2248,6 +2457,8 @@ void naturalSuspension(const Identity& identity) {
 
 void synchronize() {
     synchronizeDrag();
+    if (alwaysHover && !dragTargetOwners.contains(alwaysHover->owner))
+        releaseAlwaysHover();
     clearPendingDesktopFullscreen();
     synchronizeConstrainedFullscreen();
     auto previous = std::move(active);
@@ -2282,6 +2493,11 @@ void synchronize() {
         const auto window = interaction->identity.window.lock();
         active.emplace(window.get(), interaction->identity);
     }
+    if (alwaysHover && !g_pSessionLockManager->isSessionLocked() && !hasExclusiveKeyboardLayer()
+        && validDragIdentity(alwaysHover->identity)) {
+        const auto window = alwaysHover->identity.window.lock();
+        active.emplace(window.get(), alwaysHover->identity);
+    }
     if (dragDestination && validDragIdentity(dragDestination->identity)) {
         const auto window = dragDestination->identity.window.lock();
         active.emplace(window.get(), dragDestination->identity);
@@ -2310,6 +2526,14 @@ void synchronize() {
 }
 
 void frame() {
+    // Hyprland caches the last motion that passed its cancellation hook. A
+    // return to that exact pixel during a routed drag can be skipped before
+    // our listener runs. Recheck only when the physical pointer actually moved.
+    if (routedPointer && (interaction || alwaysHover) && !reloadPending && !g_pSessionLockManager->isSessionLocked()
+        && !protocolDragActive() && !superClickGesture && *routedPointer != g_pInputManager->getMouseCoordsInternal().floor()) {
+        routedPointer.reset();
+        g_pInputManager->simulateMouseMovement();
+    }
     synchronize();
     // Protocol callbacks can be reentrant. Keep independent identities and
     // strong window handles while servicing their surface trees.
@@ -2398,7 +2622,7 @@ CBox readRect(lua_State* state, int table) {
         throw std::invalid_argument("Invalid rectangle dimensions");
     return rect;
 }
-Identity readIdentity(lua_State* state, int table) {
+Identity lookupIdentity(lua_State* state, int table) {
     const int index = lua_absindex(state, table);
     if (lua_type(state, index) != LUA_TTABLE)
         throw std::invalid_argument("Expected a window identity table");
@@ -2418,10 +2642,17 @@ Identity readIdentity(lua_State* state, int table) {
     for (const auto& window : Desktop::windowState()->windows()) {
         if (sameWindow(identity, window.get(), true)) {
             identity.window = window;
-            return identity;
+            break;
         }
     }
-    throw std::invalid_argument("The interaction window is no longer owned and stashed");
+    return identity;
+}
+
+Identity readIdentity(lua_State* state, int table) {
+    auto identity = lookupIdentity(state, table);
+    if (!identity.window)
+        throw std::invalid_argument("The interaction window is no longer owned and stashed");
+    return identity;
 }
 
 SourceGeometry sourceGeometryDetails(const Identity& identity) {
@@ -2639,7 +2870,7 @@ int resizeCursor(lua_State* state) {
     }
 }
 
-void dragStatus(lua_State* state) {
+void dragStatus(lua_State* state, const std::string& owner = "") {
     booleanField(state, "dragActive", protocolDragActive());
     const auto id = dragDestination ? dragDestination->identity.id : dragFeedback ? dragFeedback->identity.id : "";
     field(state, "targetId", id);
@@ -2650,12 +2881,66 @@ void dragStatus(lua_State* state) {
     for (const auto& [owner, lease] : dragTargetOwners)
         targets += lease.targets.size();
     field(state, "dragTargets", targets);
+    field(state, "alwaysRevision", alwaysRevision);
+    field(state, "activeId", interaction && !interaction->sceneOwner.empty()
+        && (owner.empty() || interaction->sceneOwner == owner) ? interaction->identity.id : "");
+    field(state, "hoverId", alwaysHover && (owner.empty() || alwaysHover->owner == owner) ? alwaysHover->identity.id : "");
+    const auto handoff = std::find_if(endedInteractions.begin(), endedInteractions.end(), [&](const auto& ended) {
+        return (owner.empty() || ended.sceneOwner == owner) && pendingAlwaysHandoff(ended);
+    });
+    field(state, "handoffId", handoff != endedInteractions.end() ? handoff->id : "");
+    field(state, "handoffOwner", handoff != endedInteractions.end() ? handoff->owner : "");
+    field(state, "handoffMonitor", handoff != endedInteractions.end() ? handoff->monitor : "");
+    field(state, "handoffReason", handoff != endedInteractions.end() ? handoff->reason : "");
+    booleanField(state, "desktopFullscreenPending", handoff != endedInteractions.end() && pendingDesktopFullscreen(*handoff));
+}
+
+InputPolicy readInputPolicy(lua_State* state, int table) {
+    table = lua_absindex(state, table);
+    lua_getfield(state, table, "keyboard");
+    if (!lua_isnil(state, -1) && lua_type(state, -1) != LUA_TBOOLEAN)
+        throw std::invalid_argument("Expected a keyboard flag");
+    const bool keyboard = lua_toboolean(state, -1);
+    lua_pop(state, 1);
+    if (keyboard && !keyboardSupported)
+        throw std::invalid_argument("Keyboard interaction is unavailable: " + keyboardError);
+    lua_getfield(state, table, "fullscreen");
+    const auto fullscreen = lua_isnil(state, -1) ? std::string("preview") : stringAt(state, -1);
+    lua_pop(state, 1);
+    if (fullscreen != "preview" && fullscreen != "desktop")
+        throw std::invalid_argument("Fullscreen policy must be preview or desktop");
+    const bool constrainFullscreen = fullscreen == "preview";
+    if (constrainFullscreen && !constrainedFullscreenSupported)
+        throw std::invalid_argument("Constrained fullscreen is unavailable: " + fullscreenError);
+    lua_getfield(state, table, "fps");
+    if (!lua_isinteger(state, -1) || (lua_tointeger(state, -1) != 30 && lua_tointeger(state, -1) != 60))
+        throw std::invalid_argument("Interaction FPS must be 30 or 60");
+    const int fps = lua_tointeger(state, -1);
+    lua_pop(state, 1);
+    xkb_keysym_t exitSymbol = XKB_KEY_NoSymbol;
+    uint32_t exitModifiers = 0;
+    lua_getfield(state, table, "exitShortcut");
+    if (!lua_isnil(state, -1)) {
+        if (!keybindHook)
+            throw std::invalid_argument("The native exit shortcut is unavailable: " + keyboardError);
+        if (lua_type(state, -1) != LUA_TTABLE)
+            throw std::invalid_argument("Expected an exit shortcut table");
+        const auto key = stringField(state, -1, "key");
+        exitSymbol = xkb_keysym_from_name(key.c_str(), XKB_KEYSYM_CASE_INSENSITIVE);
+        if (exitSymbol == XKB_KEY_NoSymbol || (exitSymbol >= XKB_KEY_Shift_L && exitSymbol <= XKB_KEY_Hyper_R))
+            throw std::invalid_argument("Invalid exit shortcut key");
+        lua_getfield(state, -1, "modmask");
+        if (!lua_isinteger(state, -1) || lua_tointeger(state, -1) < 0 || (lua_tointeger(state, -1) & ~77LL))
+            throw std::invalid_argument("Invalid exit shortcut modifiers");
+        exitModifiers = lua_tointeger(state, -1);
+        lua_pop(state, 1);
+    }
+    lua_pop(state, 1);
+    return {keyboard, constrainFullscreen, fps, exitSymbol, exitModifiers};
 }
 
 int dragTargets(lua_State* state) {
     try {
-        if (!dragDropSupported)
-            throw std::invalid_argument("Native file drag-and-drop is unavailable: " + dragDropError);
         if (reloadPending || g_pSessionLockManager->isSessionLocked())
             throw std::invalid_argument("The preview drag-and-drop display is unavailable");
         if (lua_type(state, 1) != LUA_TTABLE)
@@ -2663,13 +2948,21 @@ int dragTargets(lua_State* state) {
         const auto owner = stringField(state, 1, "owner");
         if (!hexadecimal(owner, 32))
             throw std::invalid_argument("Invalid drag target owner");
+        DragTargetLease lease{Clock::now() + LEASE_TIME, {}, std::nullopt};
+        lua_getfield(state, 1, "always");
+        if (!lua_isnil(state, -1)) {
+            if (lua_type(state, -1) != LUA_TTABLE || !handoffSupported)
+                throw std::invalid_argument("Always-interactive preview input is unavailable");
+            lease.always = readInputPolicy(state, -1);
+        } else if (!dragDropSupported)
+            throw std::invalid_argument("Native file drag-and-drop is unavailable: " + dragDropError);
+        lua_pop(state, 1);
         synchronizeDrag();
         if (!dragTargetOwners.contains(owner) && dragTargetOwners.size() >= MAX_OWNERS)
             throw std::invalid_argument("Too many drag target owners");
         lua_getfield(state, 1, "targets");
         if (lua_type(state, -1) != LUA_TTABLE || lua_rawlen(state, -1) > 128)
             throw std::invalid_argument("Invalid drag targets");
-        DragTargetLease lease{Clock::now() + LEASE_TIME, {}};
         for (size_t i = 1; i <= lua_rawlen(state, -1); ++i) {
             lua_rawgeti(state, -1, i);
             const int item = lua_absindex(state, -1);
@@ -2708,10 +3001,11 @@ int dragTargets(lua_State* state) {
             lua_pop(state, 1);
             if (target.eligible) {
                 lua_getfield(state, item, "window");
-                target.identity = readIdentity(state, -1);
+                target.identity = lookupIdentity(state, -1);
                 lua_pop(state, 1);
-                if (!validDragIdentity(*target.identity))
-                    throw std::invalid_argument("The drag target disallows preview input");
+                // A close or rule change may race the controller's snapshot.
+                // Keep its footprint as an occluder and renew the other cards.
+                target.eligible = validDragIdentity(*target.identity);
             }
             lua_getfield(state, item, "excludeRects");
             if (lua_type(state, -1) != LUA_TTABLE || lua_rawlen(state, -1) > 16)
@@ -2730,14 +3024,24 @@ int dragTargets(lua_State* state) {
         }
         lua_pop(state, 1);
         const auto accepted = lease.targets.size();
+        const auto old = dragTargetOwners.find(owner);
+        if (old != dragTargetOwners.end() && old->second.always != lease.always && interaction && interaction->sceneOwner == owner)
+            endInteraction("settings");
         if (accepted)
             dragTargetOwners[owner] = std::move(lease);
         else
             dragTargetOwners.erase(owner);
+        renewAlwaysInteraction(owner);
+        if (alwaysHover && alwaysHover->owner == owner && (!interaction || interaction->buttons.empty()) && !protocolDragActive()) {
+            std::string scene;
+            const auto target = alwaysTarget(g_pInputManager->getMouseCoordsInternal(), scene);
+            if (!target || target->identity->id != alwaysHover->identity.id || owner != scene)
+                releaseAlwaysHover();
+        }
         synchronize();
         lua_newtable(state);
         field(state, "accepted", accepted);
-        dragStatus(state);
+        dragStatus(state, owner);
         return 1;
     } catch (const std::exception& error) {
         lua_pushnil(state);
@@ -2752,6 +3056,7 @@ int dragRelease(lua_State* state) {
         if (!hexadecimal(owner, 32))
             throw std::invalid_argument("Invalid drag target owner");
         dragTargetOwners.erase(owner);
+        renewAlwaysInteraction(owner);
         synchronize();
         lua_pushboolean(state, true);
         return 1;
@@ -2786,21 +3091,7 @@ int interactionUpdate(lua_State* state) {
         }
         if (interaction && interaction->owner != owner)
             throw std::invalid_argument("Another preview is already receiving input");
-        lua_getfield(state, 1, "keyboard");
-        if (!lua_isnil(state, -1) && lua_type(state, -1) != LUA_TBOOLEAN)
-            throw std::invalid_argument("Expected a keyboard flag");
-        const bool keyboard = lua_toboolean(state, -1);
-        lua_pop(state, 1);
-        if (keyboard && !keyboardSupported)
-            throw std::invalid_argument("Keyboard interaction is unavailable: " + keyboardError);
-        lua_getfield(state, 1, "fullscreen");
-        const auto fullscreen = lua_isnil(state, -1) ? std::string("preview") : stringAt(state, -1);
-        lua_pop(state, 1);
-        if (fullscreen != "preview" && fullscreen != "desktop")
-            throw std::invalid_argument("Fullscreen policy must be preview or desktop");
-        const bool constrainFullscreen = fullscreen == "preview";
-        if (constrainFullscreen && !constrainedFullscreenSupported)
-            throw std::invalid_argument("Constrained fullscreen is unavailable: " + fullscreenError);
+        const auto policy = readInputPolicy(state, 1);
         lua_getfield(state, 1, "window");
         auto identity = readIdentity(state, -1);
         lua_pop(state, 1);
@@ -2808,17 +3099,17 @@ int interactionUpdate(lua_State* state) {
             throw std::invalid_argument("This window disallows screen capture");
         if (sourceHasConstraint(identity))
             throw std::invalid_argument("Pointer-locked or pointer-confined windows cannot receive miniature input");
-        if (keyboard && identity.window->m_ruleApplicator->noFocus().valueOrDefault())
+        if (policy.keyboard && identity.window->m_ruleApplicator->noFocus().valueOrDefault())
             throw std::invalid_argument("This window disallows keyboard focus");
         if (interaction && interaction->identity.id != identity.id)
             throw std::invalid_argument("Release the current window before switching interaction targets");
-        if (interaction && interaction->keyboard != keyboard)
+        if (interaction && interaction->keyboard != policy.keyboard)
             throw std::invalid_argument("Release the current interaction before changing keyboard mode");
-        if (interaction && interaction->constrainFullscreen != constrainFullscreen)
+        if (interaction && interaction->constrainFullscreen != policy.constrainFullscreen)
             throw std::invalid_argument("Release the current interaction before changing fullscreen policy");
-        if (constrainFullscreen && Fullscreen::controller()->getFullscreenModes(identity.window.lock()).internal != Fullscreen::FSMODE_NONE)
+        if (policy.constrainFullscreen && Fullscreen::controller()->getFullscreenModes(identity.window.lock()).internal != Fullscreen::FSMODE_NONE)
             throw std::invalid_argument("Restore this window before entering preview-constrained fullscreen");
-        if (constrainFullscreen && fullscreenWindows.size() >= MAX_WINDOWS && !fullscreenWindows.contains(identity.id))
+        if (policy.constrainFullscreen && fullscreenWindows.size() >= MAX_WINDOWS && !fullscreenWindows.contains(identity.id))
             throw std::invalid_argument("Too many fullscreen previews; leave fullscreen in another preview before interacting");
         const auto name = stringField(state, 1, "monitor");
         PHLMONITOR monitor;
@@ -2844,51 +3135,14 @@ int interactionUpdate(lua_State* state) {
             }
         }
         lua_pop(state, 1);
-        lua_getfield(state, 1, "fps");
-        if (!lua_isinteger(state, -1) || (lua_tointeger(state, -1) != 30 && lua_tointeger(state, -1) != 60))
-            throw std::invalid_argument("Interaction FPS must be 30 or 60");
-        const int fps = lua_tointeger(state, -1);
-        lua_pop(state, 1);
-        xkb_keysym_t exitSymbol = XKB_KEY_NoSymbol;
-        uint32_t exitModifiers = 0;
-        lua_getfield(state, 1, "exitShortcut");
-        if (!lua_isnil(state, -1)) {
-            if (!keybindHook)
-                throw std::invalid_argument("The native exit shortcut is unavailable: " + keyboardError);
-            if (lua_type(state, -1) != LUA_TTABLE)
-                throw std::invalid_argument("Expected an exit shortcut table");
-            const auto key = stringField(state, -1, "key");
-            exitSymbol = xkb_keysym_from_name(key.c_str(), XKB_KEYSYM_CASE_INSENSITIVE);
-            if (exitSymbol == XKB_KEY_NoSymbol || (exitSymbol >= XKB_KEY_Shift_L && exitSymbol <= XKB_KEY_Hyper_R))
-                throw std::invalid_argument("Invalid exit shortcut key");
-            lua_getfield(state, -1, "modmask");
-            if (!lua_isinteger(state, -1) || lua_tointeger(state, -1) < 0 || (lua_tointeger(state, -1) & ~77LL))
-                throw std::invalid_argument("Invalid exit shortcut modifiers");
-            exitModifiers = lua_tointeger(state, -1);
-            lua_pop(state, 1);
-        }
-        lua_pop(state, 1);
-        if (!interaction) {
-            if (!constrainFullscreen)
-                clearConstrainedFullscreen(identity.id);
-            interaction.emplace();
-            interaction->previousWindow = Desktop::focusState()->window();
-            interaction->previousSurface = g_pSeatManager->m_state.keyboardFocus;
-            interaction->keyboardSurface = identity.window->wlSurface()->resource();
-            for (const auto& window : Desktop::windowState()->windows())
-                if (BridgeView::mappedWindow(window))
-                    interaction->initialWindows.insert(BridgeView::stableId(window));
-        }
-        interaction->owner = owner;
-        interaction->identity = std::move(identity);
+        if (!interaction)
+            startInteraction(identity, owner, policy);
         interaction->rect = rect;
         interaction->excludeRects = std::move(excluded);
         interaction->monitor = monitor;
-        interaction->fps = fps;
-        interaction->keyboard = keyboard;
-        interaction->constrainFullscreen = constrainFullscreen;
-        interaction->exitSymbol = exitSymbol;
-        interaction->exitModifiers = exitModifiers;
+        interaction->fps = policy.fps;
+        interaction->exitSymbol = policy.exitSymbol;
+        interaction->exitModifiers = policy.exitModifiers;
         interaction->expires = Clock::now() + LEASE_TIME;
         synchronize();
         interactionDetails(state, owner);
@@ -3112,6 +3366,7 @@ int status(lua_State* state) {
     booleanField(state, "resizeCursor", true);
     booleanField(state, "interactiveResize", true);
     booleanField(state, "dragDrop", dragDropSupported);
+    booleanField(state, "alwaysInteractive", handoffSupported);
     field(state, "dragDropError", dragDropError);
     field(state, "fullscreenError", fullscreenError);
     field(state, "fullscreenProtocol", 1);

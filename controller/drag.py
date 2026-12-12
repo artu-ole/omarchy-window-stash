@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Renew verified preview drop regions; Wayland carries the actual drag payload."""
+"""Renew visible preview regions for Wayland drops and optional direct input."""
 import contextlib
 import json
 import os
@@ -10,7 +10,7 @@ import sys
 import uuid
 
 sys.dont_write_bytecode = True
-from interaction import lua_rectangle, monitor_contains, rectangle
+from interaction import RESTORE_REASONS, exit_shortcut, lua_rectangle, monitor_contains, rectangle
 from preview import API, PreviewBridge, preview_records
 from stash import Stash, lua, workspace_key
 
@@ -24,7 +24,8 @@ RELOAD_REQUIRED = 'Reload preview support in Window Stash Settings to use file d
 def targets_request(value):
     if value is None:
         return []
-    if not isinstance(value, dict) or set(value) != {'targets'}:
+    if (not isinstance(value, dict) or 'targets' not in value or set(value)-{'targets', 'always'}
+            or type(value.get('always', False)) is not bool):
         raise ValueError('Use a preview drop-target scene or null')
     targets = value['targets']
     if not isinstance(targets, list) or len(targets) > MAX_TARGETS:
@@ -59,7 +60,7 @@ def targets_request(value):
 
 
 class DragBridge(PreviewBridge):
-    def update_targets(self, owner, targets):
+    def update_targets(self, owner, targets, always=None):
         entries = []
         for target in targets:
             fields = ['monitor='+lua(target['monitor']), 'eligible='+lua(target['eligible']),
@@ -69,22 +70,40 @@ class DragBridge(PreviewBridge):
             if target.get('window'):
                 fields.append('window={'+','.join(key+'='+lua(value) for key, value in target['window'].items())+'}')
             entries.append('{'+','.join(fields)+'}')
-        code = (self.probe+'assert(info.capabilities and info.capabilities.dragDrop==true and type('+API+'.drag_targets)=="function" and type('+API
-                + '.drag_release)=="function",'+lua(RELOAD_REQUIRED)+')\n'
-                + 'local result,err='+API+'.drag_targets({owner='+lua(owner)+',targets={'
+        policy = ''
+        capabilities = 'info.capabilities.dragDrop==true'
+        message = RELOAD_REQUIRED
+        if always:
+            binding = always['exitShortcut']
+            chord = '{modmask='+lua(binding['modmask'])+',key='+lua(binding['key'])+'}' if binding else 'nil'
+            policy = (',always={keyboard='+lua(always['keyboard'])+',fps='+lua(always['fps'])
+                      +',fullscreen='+lua(always['fullscreen'])+',exitShortcut='+chord+'}')
+            capabilities = 'info.capabilities.alwaysInteractive==true'
+            message = 'Reload preview support in Window Stash Settings to use Always interactive previews'
+        numbers = ['dropRevision', 'targetRevision']
+        strings = ['targetId']
+        flags = ['dragActive']
+        if always:
+            numbers.append('alwaysRevision')
+            strings.extend(('activeId', 'hoverId', 'handoffId', 'handoffOwner', 'handoffMonitor', 'handoffReason'))
+            flags.append('desktopFullscreenPending')
+        fields = {name: 'tostring(tonumber(result.'+name+') or 0)' for name in numbers}
+        fields.update({name: 'quote(result.'+name+')' for name in strings})
+        fields.update({name: 'tostring(result.'+name+'==true)' for name in flags})
+        code = (self.probe+'assert(info.capabilities and '+capabilities+' and type('+API+'.drag_targets)=="function" and type('+API
+                + '.drag_release)=="function",'+lua(message)+')\n'
+                + 'local result,err='+API+'.drag_targets({owner='+lua(owner)+policy+',targets={'
                 + ','.join(entries)+'}});assert(result,err)\n'
-                + 'local function quote(s) return "\\\""..tostring(s or ""):gsub("[\\\\\\\"%c]",function(c) return string.format("\\\\u%04x",string.byte(c)) end).."\\\"" end\n'
-                + 'return "{\\\"dragActive\\\":"..tostring(result.dragActive==true)'
-                + '..",\\\"targetId\\\":"..quote(result.targetId)'
-                + '..",\\\"dropRevision\\\":"..tostring(tonumber(result.dropRevision) or 0)'
-                + '..",\\\"targetRevision\\\":"..tostring(tonumber(result.targetRevision) or 0).."}"')
+                + 'local function quote(s) return '+lua('"')+'..tostring(s or ""):gsub('+lua('[%z\x01-\x1f\\"]')
+                + ',function(c) return string.format('+lua('\\u%04x')+',string.byte(c)) end)..'+lua('"')+' end\n'
+                + 'return "{"..'+('..","..'.join(lua(json.dumps(key)+':')+'..'+expr for key,expr in fields.items()))+'.."}"')
         data = json.loads(self.hypr.call('repl', code))
-        if (not isinstance(data, dict) or type(data.get('dragActive')) is not bool
-                or not isinstance(data.get('targetId'), str)
-                or (data['targetId'] and not re.fullmatch(r'[0-9a-f]{32}', data['targetId']))
-                or any(type(data.get(name)) is not int or not 0 <= data[name] <= 9007199254740991
-                       for name in ('dropRevision', 'targetRevision'))):
-            raise RuntimeError('Invalid native preview drop status')
+        if (not isinstance(data, dict) or any(type(data.get(name)) is not bool for name in flags)
+                or any(type(data.get(name)) is not int or not 0 <= data[name] <= 9007199254740991 for name in numbers)
+                or any(not isinstance(data.get(name), str) for name in strings)
+                or any(data[name] and not re.fullmatch(r'[0-9a-f]{32}', data[name])
+                       for name in strings if name.endswith(('Id', 'Owner')))):
+            raise RuntimeError('Invalid native preview scene status')
         return data
 
     def release_targets(self, owner):
@@ -98,10 +117,24 @@ class DragKeeper:
         self.bridge = bridge or DragBridge(self.stash.hypr)
         self.owner = uuid.uuid4().hex
         self.acquired = False
+        self.registered = {}
+        self.exit_chord = None
+        self.exit_binding = None
 
-    def validated(self, targets):
-        settings = self.stash.settings()
-        if settings['presentation'] != 'previews' or settings['floatingPreviewInteraction'] != 'on':
+    def always_policy(self, settings):
+        if settings['floatingPreviewInteraction'] != 'always':
+            return None
+        chord = settings['floatingPreviewExitShortcut']
+        if self.exit_chord != chord:
+            _, self.exit_binding = exit_shortcut(chord, self.stash.hypr.read('binds') if chord else [])
+            self.exit_chord = chord
+        return dict(keyboard=settings['floatingPreviewKeyboard'] == 'click',
+                    fps=int(settings['floatingPreviewInteractionFps']),
+                    fullscreen=settings['floatingPreviewFullscreen'], exitShortcut=self.exit_binding)
+
+    def validated(self, targets, settings=None, *, always=False):
+        settings = settings or self.stash.settings()
+        if settings['presentation'] != 'previews' or settings['floatingPreviewInteraction'] not in ('on', 'always'):
             return []
         clients = self.stash.hypr.read('clients')
         monitors = self.stash.hypr.read('monitors')
@@ -118,7 +151,7 @@ class DragKeeper:
                                (target['bounds'], target['rect'], *target['excludeRects']))):
                 continue
             source = sources.get(target['id'])
-            if source and source['address'] in xwayland:
+            if source and source['address'] in xwayland and not (always and settings['floatingPreviewInteraction'] == 'always'):
                 source = None
             if source and settings['scope'] == 'workspace':
                 record = saved.get(target['id'], {})
@@ -140,9 +173,10 @@ class DragKeeper:
         if not targets:
             self.close()
             return dict(state='idle', count=0, dragActive=False, targetId='', dropRevision=0, targetRevision=0)
+        direct = value.get('always', False)
         if not self.acquired:
             with self.stash.locked():
-                available = any(target['eligible'] for target in self.validated(targets))
+                available = any(target['eligible'] for target in self.validated(targets, always=direct))
             if not available:
                 return dict(state='idle', count=0, dragActive=False, targetId='', dropRevision=0, targetRevision=0)
         # Compilation happens outside the ledger lock; check everything again
@@ -150,15 +184,42 @@ class DragKeeper:
         self.bridge.ensure()
         operation = self.bridge.operation() if isinstance(self.bridge, PreviewBridge) else contextlib.nullcontext()
         with operation, self.stash.locked():
-            fresh = self.validated(targets)
+            settings = self.stash.settings()
+            fresh = self.validated(targets, settings, always=direct)
             if not fresh:
                 self.close()
                 return dict(state='idle', count=0, dragActive=False, targetId='', dropRevision=0, targetRevision=0)
             self.acquired = True
-            status = self.bridge.update_targets(self.owner, fresh)
+            always = self.always_policy(settings) if direct else None
+            status = self.bridge.update_targets(self.owner, fresh, always)
+            if always:
+                current = {(t['window']['id'], t['monitor']): t['window'] for t in fresh if t['eligible']}
+                self.finish_handoff(status, current, settings)
+                self.registered = current
+                status['sceneOwner'] = self.owner
+            else:
+                self.registered.clear()
         return dict(state='ready', count=sum(t['eligible'] for t in fresh), **status)
 
+    def finish_handoff(self, status, current, settings):
+        # A dialog/fullscreen request may restore only the original window on
+        # the output for which this worker actually held an input lease.
+        ident, monitor = status.get('handoffId'), status.get('handoffMonitor')
+        if not ident or status.get('handoffReason') not in RESTORE_REASONS:
+            return
+        identity = current.get((ident, monitor))
+        owner = status.get('handoffOwner')
+        if not owner or not identity or self.registered.get((ident, monitor)) != identity:
+            return
+        record = next(r for r in self.stash.state['windows'] if r['id'] == ident)
+        result = self.stash.restore(ident, to=settings['restoreDestination'], monitor=monitor,
+                                    expected=dict(record, stableId=identity['stable_id']),
+                                    handoff_owner=owner if status.get('desktopFullscreenPending') else None)
+        if result.get('action') == 'restored':
+            self.bridge.interaction_handoff(owner)
+
     def close(self):
+        self.registered.clear()
         if self.acquired:
             try:
                 self.bridge.release_targets(self.owner)

@@ -121,6 +121,7 @@ class ShortcutPrepareCliTests(unittest.TestCase):
     def test_free_unlocked_previews_prepare_resize_even_without_interactivity(self):
         for settings, resize in ((dict(floatingPreviewInteraction='off'), True),
                 (dict(floatingPreviewInteraction='on', floatingPreviewSizing='preset'), False),
+                (dict(floatingPreviewInteraction='always', floatingPreviewSizing='preset'), False),
                 (dict(floatingPreviewInteraction='on', floatingPreviewLock='locked'), False)):
             with self.subTest(settings=settings), patch('sys.argv', ['interaction.py', '--prepare']), \
                     patch('interaction.signal.signal'), patch('interaction.Stash') as stash, \

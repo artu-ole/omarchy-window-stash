@@ -211,10 +211,6 @@ class InteractionBridge(PreviewBridge):
         self.hypr.eval('if hl.plugin and '+API+' and type('+API+'.interaction_release)=="function" then '
                        +API+'.interaction_release('+lua(owner)+') end')
 
-    def interaction_handoff(self, owner):
-        self.hypr.eval(self.interaction_probe+'assert(type('+API+'.interaction_handoff)=="function",'
-                       +lua(RESTART_REQUIRED)+'); local result,err='+API+'.interaction_handoff('+lua(owner)+'); assert(result,err)')
-
 
 class InteractionKeeper:
     def __init__(self, stash=None, bridge=None):
@@ -431,7 +427,7 @@ def main():
             settings = Stash().settings()
             resize = (settings.get('floatingPreviewSizing', 'free') != 'preset'
                       and settings.get('floatingPreviewLock', 'unlocked') != 'locked')
-            if settings['presentation'] != 'previews' or (settings['floatingPreviewInteraction'] != 'on' and not resize):
+            if settings['presentation'] != 'previews' or (settings['floatingPreviewInteraction'] not in ('on', 'always') and not resize):
                 emit(dict(state='disabled'))
             else:
                 emit(InteractionBridge(progress=emit).prepare_shortcut(resize=resize))

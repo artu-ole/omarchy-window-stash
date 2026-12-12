@@ -139,6 +139,20 @@ ShellRoot {
           fake.restored="";setting("floatingPreviewActivation","click")
           one().activatePrimary()
           check(fake.restored==="first" && fake.begun===0,"Off changed existing first-click installations")
+          fake.restored="";setting("floatingPreviewInteraction","always")
+          fake.lifecycleReady=false;one().activatePrimary()
+          check(fake.restored==="" && fake.begun===0 && !one().beginNativeInteraction(),"Unavailable Always preview restored or started a manual session")
+          fake.lifecycleReady=true
+          check(restore.visible && !interact.visible && !one().canResize && one().canShortcutResize,
+            "Always controls or hidden-handle resize policy is wrong")
+          setting("floatingPreviewInteractionResize","on")
+          check(one().canResize,"Always ignored enabled resize handles")
+          setting("floatingPreviewInteractionResize","off")
+          var manage=find(window.contentItem,"floating-preview-manage")
+          manage.clicked()
+          check(fake.contextOpened===1,"Always Manage did not open window actions")
+          fake.contextOpened=0;restore.clicked()
+          check(fake.restored==="first","Always explicit Restore did not restore")
           fake.restored="";setting("floatingPreviewInteraction","on");setting("floatingPreviewActivation","explicit")
           one().activatePrimary()
           check(fake.restored==="first" && fake.begun===0,"Explicit default stopped ordinary click-to-restore")
@@ -215,10 +229,14 @@ ShellRoot {
           previews.groups=[{key:"app:test",windows:[root.first,root.second]}]
         } else if(root.phase===6) {
           check(!one().beginNativeInteraction(),"A multi-window cover accepted ambiguous application input")
-          one().activatePrimary()
+          setting("floatingPreviewActivation","ignore")
+          setting("floatingPreviewInteraction","always");one().activatePrimary()
         } else if(root.phase===7) {
           check(previews.expanded && previews.tileList().length===2,"Interactive app group did not expand to exact windows")
           var tile=previews.tileList().find(function(item) {return item.record.id==="second"})
+          fake.restored="";tile.activatePrimary()
+          check(fake.restored==="" && !tile.beginNativeInteraction(),"Always group tile restored or armed a manual lease")
+          setting("floatingPreviewInteraction","on");setting("floatingPreviewActivation","click")
           check(tile.beginNativeInteraction(),"An exact grouped window could not enter interaction")
           check(fake.previewInteractionRequest.id==="second","Grouped interaction selected the wrong source")
           tile.interactionClipRect={x:0,y:0,width:1,height:1}

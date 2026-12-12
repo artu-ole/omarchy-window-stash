@@ -40,7 +40,7 @@ Item {
   property int interactionAttempts:0
   property var activationShortcut:null
   property var resizeShortcut:null
-  readonly property bool interacting:typeof stash.endPreviewInteraction==="function" && (!!stash.previewInteractionRequest || !!stash.previewInteractionPendingRequest)
+  readonly property bool interacting:typeof stash.endPreviewInteraction==="function" && (!!stash.previewInteractionRequest || !!stash.previewInteractionPendingRequest || !!stash.alwaysPreviewActiveId)
   property int regionRevision:0
   property var inputRegions:[]
   readonly property string animations:config.animations || "full"
@@ -83,7 +83,7 @@ Item {
   function cardForKey(key) {return cardList().find(function(card) {return card.key===key}) || null}
   function foldedIconList() {return folded.iconList()}
   function dropScene() {
-    if(!active || !visible || !captureAllowed || blocked || config.floatingPreviewInteraction!=="on" || !monitor) return []
+    if(!active || !visible || !captureAllowed || blocked || ["on","always"].indexOf(config.floatingPreviewInteraction)<0 || !monitor) return []
     var scene=[],list=cardList().slice().sort(function(first,second) {return first.z-second.z})
     if(expanded) list=list.concat(tileList().filter(function(tile) {return tile.inViewport}))
     list.forEach(function(card) {var entry=card.dropSceneEntry();if(entry) scene.push(entry)})

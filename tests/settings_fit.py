@@ -307,7 +307,15 @@ def interaction_controls(session):
     global_shortcuts = dict(shell('status')['activeShortcuts'])
     reached = set()
     assert choice(session, 'floatingPreviewInteraction')['visible'], 'Interaction enable control is hidden in preview mode'
+    dropdown(session, 'floatingPreviewInteraction', 'off')
+    assert choice(session, 'floatingPreviewActivation')['visible'], 'Off hides the passive click policy'
+    dropdown(session, 'floatingPreviewActivation', 'ignore')
+    dropdown(session, 'floatingPreviewInteraction', 'always')
+    assert not choice(session, 'floatingPreviewActivation')['visible'], 'Always exposes a conflicting passive click policy'
+    assert choice(session, 'floatingPreviewKeyboard')['visible'], 'Always hides keyboard input policy'
     dropdown(session, 'floatingPreviewInteraction', 'on')
+    assert choice(session, 'floatingPreviewActivation')['value'] == 'ignore', 'Changing interaction modes lost the passive click preference'
+    configure('floatingPreviewActivation', original['floatingPreviewActivation'])
     reached.add('floatingPreviewInteraction')
     section = next(item for item in session.surface()['settingSections'] if item['key'] == 'interaction')
     assert section['visible'], 'The seventh settings section is hidden in preview mode'

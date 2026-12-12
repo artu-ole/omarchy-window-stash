@@ -56,7 +56,7 @@ CHOICES = dict(presentation=("dock", "bubbles", "floating", "previews"), scope=(
                floatingPreviewScale=("50", "75", "100", "125", "150", "175", "200", "250", "300"),
                floatingPreviewUpdate=("still", "hover", "live"), floatingPreviewTitles=("shown", "hidden"),
                floatingPreviewFrame=("shown", "hidden"), floatingPreviewLock=("locked", "unlocked"),
-               floatingPreviewInteraction=("off", "on"), floatingPreviewActivation=("explicit", "ignore", "click"),
+               floatingPreviewInteraction=("off", "on", "always"), floatingPreviewActivation=("explicit", "ignore", "click"),
                floatingPreviewKeyboard=("mouse", "click"), floatingPreviewInteractionFps=("30", "60"),
                floatingPreviewControls=("hover", "always"), floatingPreviewFullscreen=("preview", "desktop"), floatingPreviewInteractionResize=("off", "on"))
 

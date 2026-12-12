@@ -77,7 +77,10 @@ struct Input {
  Vector2D getMouseCoordsInternal() const { return position; }
 };
 struct SeatGrab { bool m_pointer = true; };
-struct Seat { struct { WP<CWLSurfaceResource> pointerFocus; } m_state; SP<SeatGrab> m_seatGrab; void sendPointerFrame() {} };
+struct Seat { struct { WP<CWLSurfaceResource> pointerFocus; } m_state; SP<SeatGrab> m_seatGrab;
+ void sendPointerFrame() {} void setPointerFocus(SP<CWLSurfaceResource> surface,const Vector2D&) {m_state.pointerFocus=surface;}
+ void sendPointerMotion(uint32_t,const Vector2D&) {} void sendPointerButton(uint32_t,uint32_t,uint32_t) {}
+};
 struct Lock { bool locked = false; bool isSessionLocked() const { return locked; } };
 struct Drag { bool dragging = false; void* target() const { return dragging ? (void*)this : nullptr; } };
 struct Layout { Drag drag; Drag* dragController() { return &drag; } };
@@ -106,13 +109,22 @@ auto g_pEventManager = std::make_unique<EventManager>();
 struct PressedKey { std::string keyName; };
 struct KeybindManager { std::vector<PressedKey> m_pressedKeys; };
 auto g_pKeybindManager = std::make_unique<KeybindManager>();
-struct Interaction { WP<Monitor> monitor; std::set<uint32_t> buttons; std::string owner="source"; uint64_t motionEvents=0; };
+struct Interaction { WP<Monitor> monitor; std::set<uint32_t> buttons; std::string owner="source",sceneOwner; uint64_t motionEvents=0; };
 std::optional<Interaction> interaction;
 std::set<uint32_t> releasedButtons;
-std::set<uint32_t> managementButtons;
+std::set<uint32_t> managementButtons,ordinaryButtons;
 bool endingInteraction = false, reloadPending = false, activeContentHit = false, activeManagementHit = false;
+std::optional<Vector2D> routedPointer;
 bool cancellingDrag = false;
 bool protocolDragActive() { return false; }
+struct Target { std::optional<int> identity; int rect=0; };
+struct Point {SP<CWLSurfaceResource> surface;Vector2D local;};
+const Target* alwaysTarget(const Vector2D&,std::string&) {return nullptr;}
+void setAlwaysHover(const std::string&,const Target*) {}
+Point inputPoint(const Vector2D&,int,int) {return {};}
+void notifyAlways(const std::string&) {}
+SP<Monitor> alwaysMonitor;
+SP<Monitor> alwaysPointerMonitor(const Vector2D&) { return alwaysMonitor; }
 bool contentHit(const Vector2D&) { return activeContentHit; }
 bool managementHit(const Vector2D&) { return activeManagementHit; }
 bool validateInteraction() { return interaction.has_value() && !endingInteraction; }
@@ -215,7 +227,7 @@ int main() {
  interaction.emplace(); assert(press() && interaction);
  assert(release() && lastPhase() == "release" && interaction);
  interaction->buttons.insert(272); assert(!press()); interaction->buttons.clear();
- activeContentHit = true; assert(!press()); activeContentHit = false;
+ activeContentHit = true; assert(press() && release()); activeContentHit = false;
  // An already scoped Super corner may cross active content before the helper
  // acknowledges stopping, without cancelling or routing motion to the app.
  assert(press()); activeContentHit = true;
@@ -226,6 +238,7 @@ int main() {
  g_pKeybindManager->m_pressedKeys.push_back({"mouse:274"}); assert(!press());
  g_pKeybindManager->m_pressedKeys.clear();
  releasedButtons.insert(272); assert(!press()); releasedButtons.clear();
+ ordinaryButtons.insert(274); assert(!press()); ordinaryButtons.clear();
  g_pKeybindManager->m_pressedKeys.push_back({"A"}); assert(press());
  assert(release() && lastPhase() == "release"); g_pKeybindManager->m_pressedKeys.clear();
  assert(press()); reloadPending = true; cancelSuperClick(); reloadPending = false;
@@ -275,6 +288,9 @@ int main() {
  g_pSeatManager->m_state.pointerFocus=alternate;
  assert(!resizePress());
  Desktop::ViewHitTester::surfaces[2]=source;
+ assert(press() && interaction);
+ superClickMotion({400,260},true);assert(lastPhase()=="move");
+ assert(release() && lastPhase()=="drag-release" && interaction);
  assert(resizePress() && interaction && resizePhase()=="press");
  superClickMotion({400,260},true);assert(resizePhase()=="move");
  assert(resizeRelease() && resizePhase()=="drag-release" && interaction);
@@ -283,6 +299,11 @@ int main() {
  Desktop::ViewHitTester::surfaces[3].reset();Desktop::ViewHitTester::popup=alternate;assert(!resizePress());
  Desktop::ViewHitTester::popup.reset();interaction->monitor.reset();assert(!resizePress());
  interaction->monitor=monitor;activeContentHit=false;assert(!resizePress());
+ // The pointer and keyboard may belong to different previews in Always mode.
+ alwaysMonitor=monitor;
+ assert(press());superClickMotion({400,260},true);assert(release() && lastPhase()=="drag-release");
+ assert(resizePress() && resizeRelease());
+ alwaysMonitor.reset();
  interaction.reset();Desktop::ViewHitTester::surfaces[2].reset();g_pSeatManager->m_state.pointerFocus=source;
  // Qt owns excluded management buttons across the asynchronous source-input
  // stop. Motion entering the old image must not steal that implicit grab.
@@ -324,7 +345,7 @@ class SuperClickNativeTests(unittest.TestCase):
         functions = ''.join(production_function(result, name)+'\n' for result, name in (
             ('void', 'postPreviewEvent'), ('bool', 'hasExclusiveKeyboardLayer'),
             ('bool', 'pointerReleasePending'), ('bool', 'superClickBlocked'), ('bool', 'superClickSurfaceValid'),
-            ('SP<CWLSurfaceResource>', 'superClickSurface'), ('SP<CWLSurfaceResource>', 'superResizeSurface'), ('void', 'emitSuperClick'),
+            ('SP<CWLSurfaceResource>', 'superClickSurface'), ('void', 'emitSuperClick'),
             ('void', 'clearResizeCursor'), ('bool', 'setResizeCursor'),
             ('void', 'cancelSuperClick'), ('void', 'superClickMotion'), ('bool', 'superClickButton'),
             ('bool', 'managementButton'), ('void', 'mouseMove')))
@@ -345,14 +366,13 @@ class SuperClickNativeTests(unittest.TestCase):
         state = '\nstd::optional<SuperClickGesture> superClickGesture;\nuint32_t superClickSerial = 0;\nuint32_t resizeCursorSerial = 0;\nstd::string resizeCursorShape;\n'
         prelude = PRELUDE.replace('struct Input {', 'struct Input { int refocusCalls=0; std::function<void()> onRefocus; void refocus() {++refocusCalls;if(onRefocus) onRefocus();}')
         prelude = prelude.replace('struct Vector2D {', 'template<class T> bool operator==(const WP<T>& first,const SP<T>& second) {return first.lock()==second;}\nstruct Vector2D {')
-        prelude = prelude.replace('void sendPointerFrame() {}', 'void sendPointerFrame() {} void setPointerFocus(SP<CWLSurfaceResource> surface,const Vector2D&) {m_state.pointerFocus=surface;} void sendPointerButton(uint32_t,uint32_t,uint32_t) {}')
         prelude = prelude.replace('struct Layout { Drag drag;', 'struct Layout { void endDragTarget() {} Drag drag;')
         prelude = prelude.replace('struct Interaction {', 'struct Window {void* layoutTarget() {return this;}};\nstruct Identity {std::string id="source";WP<Window> window;};\nstruct Interaction {Identity identity;WP<CWLSurfaceResource> grab;Vector2D lastLocal;')
         prelude = prelude.replace('void endInteraction(const std::string&) {interaction.reset();}', 'void endInteraction(const std::string&,bool refocus=true);\nbool changingKeyboardFocus=false;int keyboardRestores=0,dragCancels=0;\nstd::function<void()> onCancelSourceDrag;\nvoid cancelSourceDrag(const std::string& id) {assert(id=="source");assert(endingInteraction && changingKeyboardFocus);++dragCancels;if(onCancelSourceDrag) onCancelSourceDrag();}\nvoid dismissPopups(const Identity&) {}\nvoid clearConstrainedFullscreen(const std::string&) {}\nvoid rememberEnd(const std::string&,const std::string&,const std::string&,Interaction*) {}\nvoid restoreKeyboard(Interaction&,bool) {++keyboardRestores;}')
         functions = ''.join(production_function(result, name)+'\n' for result, name in (
             ('void', 'postPreviewEvent'), ('bool', 'hasExclusiveKeyboardLayer'),
             ('bool', 'pointerReleasePending'), ('bool', 'superClickBlocked'), ('bool', 'superClickSurfaceValid'),
-            ('SP<CWLSurfaceResource>', 'superClickSurface'), ('SP<CWLSurfaceResource>', 'superResizeSurface'), ('void', 'emitSuperClick'),
+            ('SP<CWLSurfaceResource>', 'superClickSurface'), ('void', 'emitSuperClick'),
             ('void', 'clearResizeCursor'), ('bool', 'setResizeCursor'),
             ('void', 'cancelSuperClick'), ('void', 'superClickMotion'), ('bool', 'superClickButton'),
             ('bool', 'managementButton'), ('void', 'mouseMove'), ('void', 'endInteraction')))
@@ -429,7 +449,7 @@ int main() {
         functions='\n'.join(production_function(result,name) for result,name in (
             ('void','postPreviewEvent'),('bool','hasExclusiveKeyboardLayer'),
             ('bool','superClickBlocked'),('bool','superClickSurfaceValid'),
-            ('SP<CWLSurfaceResource>','superClickSurface'),('SP<CWLSurfaceResource>','superResizeSurface'),
+            ('SP<CWLSurfaceResource>','superClickSurface'),
             ('void','emitSuperClick'),('void','clearResizeCursor'),('bool','setResizeCursor'),
             ('void','cancelSuperClick'),('void','superClickMotion'),('bool','superClickButton'),
             ('void','mouseMove')))
@@ -473,7 +493,8 @@ int main(){
  // A queued setter may run after frontend cancellation but before the physical
  // release. Declining the live serial prevents that stale process reviving it.
  g_pInputManager->modifiers=64;g_pSeatManager->m_state.pointerFocus=source;
- auto serial=press(273);overrideController->values[CURSOR_OVERRIDE_WINDOW_EDGE]="foreign-edge";
+ auto move=press(272);assert(setResizeCursor(move,"move") && resizeCursorShape=="grabbing");release(272);
+ auto serial=press(273);assert(!setResizeCursor(serial,"move"));overrideController->values[CURSOR_OVERRIDE_WINDOW_EDGE]="foreign-edge";
  const auto unsets=overrideController->unsets;
  assert(setResizeCursor(serial,"") && !setResizeCursor(serial,"bottom-right"));
  assert(overrideController->unsets==unsets && overrideController->values[CURSOR_OVERRIDE_WINDOW_EDGE]=="foreign-edge");

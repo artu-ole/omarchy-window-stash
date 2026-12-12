@@ -28,6 +28,7 @@ ShellRoot {
   id:surface
   property int phase:0
   property int ticks:0
+  property var config:({floatingPreviewInteraction:"on"})
   property bool dialogOpen:false
   property bool floatingPreviewsExpanded:false
   property bool contextMenuOpen:false
@@ -98,6 +99,12 @@ ShellRoot {
           check(surface.requestedKeyboardFocus===WlrKeyboardFocus.OnDemand,"Idle icon layers became nonfocusable compositor fallback targets")
           stash.previewInteractionRequest={id:"first",monitor:"test"}
           check(surface.requestedKeyboardFocus===WlrKeyboardFocus.None,"An input-owned preview retained layer keyboard focus")
+          stash.previewInteractionRequest=null
+          surface.publicWindowFocused=true
+          surface.config={floatingPreviewInteraction:"always"};surface.floatingPreviewsExpanded=true
+          check(surface.requestedKeyboardFocus===WlrKeyboardFocus.None,"Expanded Always group stole the app keyboard")
+          surface.contextMenuOpen=true
+          check(surface.requestedKeyboardFocus===WlrKeyboardFocus.Exclusive,"Always mode suppressed an explicit keyboard menu")
           console.log("PREVIEW_KEYBOARD_FOCUS_QT_PASS");Qt.quit()
         }
         surface.phase++

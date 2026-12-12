@@ -73,7 +73,8 @@ Item {
     && !awaitingGeometryCapture && frameMatchesGeometry()))
   readonly property string geometryReason:resizing ? "Finish resizing to interact" : !geometryReady
     ? sourceGeometryState ? sourceGeometryState.reason || "Waiting for a fresh preview frame…" : "Updating preview proportions…" : ""
-  readonly property bool interactionEnabled:config.floatingPreviewInteraction==="on" && typeof stash.beginPreviewInteraction==="function"
+  readonly property bool alwaysInteraction:config.floatingPreviewInteraction==="always" && !!group && group.windows.length===1
+  readonly property bool interactionEnabled:(config.floatingPreviewInteraction==="on" || config.floatingPreviewInteraction==="always") && typeof stash.beginPreviewInteraction==="function"
   readonly property bool lifecycleAvailable:typeof stash.lifecycleReady!=="boolean" || stash.lifecycleReady
   readonly property bool interactionOwned:typeof stash.endPreviewInteraction==="function" && !!stash.previewInteractionRequest
     && stash.previewInteractionRequest.monitor===screenName && stash.previewInteractionRequest.viewKey===(claimedInteractionKey || key)
@@ -83,20 +84,22 @@ Item {
   readonly property bool interactionRequested:interactionOwned && !!displayRecord && stash.previewInteractionRequest.id===displayRecord.id
   readonly property bool interactionActive:interactionRequested && stash.previewInteractionStatus.state==="active"
   readonly property bool interactionFullyVisible:visibleForInteraction(interactionGeometryRevision)
-  readonly property bool nativeHovered:interactionRequested && stash.pointerKnown && Geometry.contains(nativeImageRect(),stash.pointerPosition.x,stash.pointerPosition.y)
+  readonly property bool alwaysHovered:config.floatingPreviewInteraction==="always" && !!displayRecord && stash.alwaysPreviewHoverId===displayRecord.id
+  readonly property bool alwaysFocused:config.floatingPreviewInteraction==="always" && !!displayRecord && stash.alwaysPreviewActiveId===displayRecord.id
+  readonly property bool nativeHovered:alwaysHovered || (interactionRequested && stash.pointerKnown && Geometry.contains(nativeImageRect(),stash.pointerPosition.x,stash.pointerPosition.y))
   readonly property bool hovered:hover.hovered || pointer.containsMouse || nativeHovered
-  readonly property bool live:interactionBusy || resizeResumePending || (sourceResizeActive && config.floatingPreviewResizeRate!=="release")
+  readonly property bool live:alwaysHovered || alwaysFocused || interactionBusy || resizeResumePending || (sourceResizeActive && config.floatingPreviewResizeRate!=="release")
     || (displayRecord && Array.isArray(stash.previewDropFeedbackIds) && stash.previewDropFeedbackIds.indexOf(displayRecord.id)>=0)
     || (config.floatingPreviewUpdate || "hover")==="live" || ((config.floatingPreviewUpdate || "hover")==="hover" && hovered)
   readonly property bool canMove:interactive && movable && config.floatingPreviewLock!=="locked" && !retiring && !interactionBusy && !resizeResumePending
   readonly property bool resizeAvailable:interactive && resizable && config.floatingPreviewSizing!=="preset" && config.floatingPreviewLock!=="locked" && !retiring
-  readonly property bool canResize:resizeAvailable && (!interactionBusy || (resizeDuringInteraction
+  readonly property bool canResize:resizeAvailable && (!alwaysInteraction || resizeDuringInteraction) && (!interactionBusy || (resizeDuringInteraction
     && ((interactionActive && stash.previewInteractiveResizeReady===true) || (resizeResumePending && interactionOwned))))
   readonly property bool canShortcutResize:resizeAvailable && (!interactionBusy
     || ((interactionActive && stash.previewInteractiveResizeReady===true) || (resizeResumePending && interactionOwned)))
   readonly property bool resizeGestureAllowed:canResize || (resizeModifierGesture && canShortcutResize)
   readonly property Region inputRegion:Region { item:card; onChanged:card.inputChanged() }
-  readonly property bool controlsOutside:(interactionBusy || resizeResumePending) && !!interactionBar.placement
+  readonly property bool controlsOutside:interactionBar.visible && !!interactionBar.placement
   readonly property Region managementRegion:Region { item:interactionBar; onChanged:card.inputChanged() }
   signal inputChanged()
   signal movePressed()
@@ -369,7 +372,7 @@ Item {
     })})
   }
   function beginNativeInteraction() {
-    if(!interactionReady(false)) return false
+    if(config.floatingPreviewInteraction!=="on" || !interactionReady(false)) return false
     claimedInteractionKey=key
     leasedRecord=record
     var accepted=stash.beginPreviewInteraction(record,screenName,key,nativeImageRect(),nativeExcludeRects())
@@ -393,10 +396,10 @@ Item {
   }
   function restoreCard() {endNativeInteraction("restore");activated()}
   function activatePrimary() {
-    if(interactionBusy || resizeResumePending) return
+    if(interactionBusy || resizeResumePending || alwaysInteraction) return
     if(group.windows.length>1) {activated();return}
     if(config.floatingPreviewActivation==="ignore") return
-    if(interactionEnabled && config.floatingPreviewActivation==="click") beginNativeInteraction()
+    if(config.floatingPreviewInteraction==="on" && config.floatingPreviewActivation==="click") beginNativeInteraction()
     else activated()
   }
   function observeSourceAspect() {
@@ -462,7 +465,7 @@ Item {
     id:feedback
     animations:card.animations;animationSpeed:card.animationSpeed
     idleOpacity:(card.config.iconOpacity===undefined ? 100 : card.config.iconOpacity)/100
-    hot:card.hovered || card.held || card.resizing || card.interactionBusy || card.resizeResumePending
+    hot:card.hovered || card.alwaysFocused || card.held || card.resizing || card.interactionBusy || card.resizeResumePending
     down:card.held || card.resizing
   }
   Ui.BorderSurface {
@@ -540,15 +543,15 @@ Item {
     anchors.fill:parent
     acceptedButtons:Qt.LeftButton | Qt.MiddleButton | Qt.RightButton
     hoverEnabled:true
-    cursorShape:card.held ? Qt.ClosedHandCursor : Qt.PointingHandCursor
+    cursorShape:card.held ? Qt.ClosedHandCursor : card.alwaysInteraction ? Qt.ArrowCursor : Qt.PointingHandCursor
     property point start:Qt.point(0,0)
     property point origin:Qt.point(0,0)
     property bool dragging:false
     property bool suppressed:false
     onPressed:function(mouse) {
       start=mapToItem(card.coordinateRoot,mouse.x,mouse.y);origin=Qt.point(card.x,card.y)
-      dragging=false;suppressed=false
-      if(mouse.button===Qt.LeftButton && card.canMove) card.movePressed()
+      dragging=false;suppressed=card.alwaysInteraction
+      if(!suppressed && mouse.button===Qt.LeftButton && card.canMove) card.movePressed()
     }
     onPositionChanged:function(mouse) {
       if(!pressed || pressedButtons!==Qt.LeftButton || suppressed) return
@@ -560,20 +563,20 @@ Item {
       }
     }
     onReleased:function(mouse) {
-      if(mouse.button!==Qt.LeftButton || !card.canMove) return
+      if(suppressed || mouse.button!==Qt.LeftButton || !card.canMove) return
       if(dragging) {suppressed=true;card.moveReleased()}
       else card.moveCanceled()
     }
     onCanceled: {suppressed=true;card.moveCanceled()}
     onClicked:function(mouse) {
-      if(suppressed || dragging || card.resizing) return
+      if(suppressed || dragging || card.resizing || card.alwaysInteraction) return
       if(card.interactionBusy || card.resizeResumePending) return
       if(mouse.button===Qt.MiddleButton) card.closeRequested()
       else if(mouse.button===Qt.RightButton) {var p=mapToItem(card.coordinateRoot,mouse.x,mouse.y);card.contextRequested(p.x,p.y)}
       else card.activatePrimary()
     }
     onWheel:function(event) {
-      if(card.interactionBusy || card.resizeResumePending) {event.accepted=true;return}
+      if(card.alwaysInteraction || card.interactionBusy || card.resizeResumePending) {event.accepted=true;return}
       var delta=event.pixelDelta.y || event.pixelDelta.x || event.angleDelta.y || event.angleDelta.x
       card.scrolled(delta);event.accepted=true
     }
@@ -600,11 +603,18 @@ Item {
     readonly property bool showsInteract:card.config.floatingPreviewInteraction==="on" || card.interactionBusy
     readonly property int buttonCount:showsInteract ? 3 : 2
     readonly property real buttonSize:Math.max(10,Math.min(24,(card.width-4)/buttonCount,card.height-6))
-    readonly property var placement:card.interactionBusy || card.resizeResumePending ? Interaction.controlsPlacement(card.visualRectOf(card),card.managementArea,width,height) : null
+    readonly property bool hoverTarget:card.hovered || controlHover.hovered
+    onHoverTargetChanged: {
+      if(hoverTarget) controlGrace.stop()
+      else if(card.alwaysInteraction) controlGrace.restart()
+    }
+    Timer {id:controlGrace;interval:180}
+    HoverHandler {id:controlHover}
+    readonly property var placement:card.alwaysInteraction || card.interactionBusy || card.resizeResumePending ? Interaction.controlsPlacement(card.visualRectOf(card),card.managementArea,width,height) : null
     parent:card.controlsOutside ? card.coordinateRoot : card
     visible:card.visible && (card.interactionEnabled || card.interactionBusy || card.config.floatingPreviewActivation==="ignore") && !!card.displayRecord
       && (card.group.windows.length===1 || card.interactionBusy)
-      && (card.hovered || card.config.floatingPreviewControls==="always" || card.interactionBusy || card.resizeResumePending)
+      && (hoverTarget || (card.alwaysInteraction && controlGrace.running) || card.config.floatingPreviewControls==="always" || card.interactionBusy || card.resizeResumePending)
     x:card.controlsOutside && placement ? placement.x : Math.max(0,card.width-width-3)
     y:card.controlsOutside && placement ? placement.y : Math.min(3,Math.max(0,card.height-height))
     width:buttonSize*buttonCount+4;height:buttonSize+4
@@ -615,7 +625,7 @@ Item {
     onXChanged: {card.inputChanged();interactionGeometry.restart()}
     onYChanged: {card.inputChanged();interactionGeometry.restart()}
     onParentChanged: {card.inputChanged();interactionGeometry.restart()}
-    onVisibleChanged:interactionGeometry.restart()
+    onVisibleChanged: {card.inputChanged();interactionGeometry.restart()}
     onWidthChanged:interactionGeometry.restart()
     onHeightChanged:interactionGeometry.restart()
     MouseArea {anchors.fill:parent;acceptedButtons:Qt.AllButtons}

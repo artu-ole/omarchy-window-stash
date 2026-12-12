@@ -214,6 +214,9 @@ Item {
     surfaces.forEach(function(surface) {values=values.concat(surface.previewDropTargets || [])})
     return values.slice(-128).map(function(value,index) {return Object.assign({},value,{order:index})})
   }
+  readonly property string alwaysPreviewActiveId:previewDrops.activeId
+  readonly property string alwaysPreviewHoverId:previewDrops.hoverId
+  readonly property string previewSceneError:previewDrops.error
   readonly property var previewDropFeedbackIds:previewDrops.feedbackIds
   StashPreviewDropTargets {id:previewDrops;stash:root;targets:root.previewDropTargets}
   StashPreviewShortcut {
@@ -435,7 +438,7 @@ Item {
   function previewInteractionMatches(id,monitor,key) {return PreviewInteraction.matches(previewInteractionRequest,id,monitor,key)}
   function previewInteractionPendingMatches(id,monitor,key) {return PreviewInteraction.matches(previewInteractionPendingRequest,id,monitor,key)}
   function validInteractionTarget(request) {
-    return !!request && lifecycleReady && !bridgeReloadBusy && PreviewInteraction.enabled(snapshot.settings) && captureAllowedFor(request.monitor)
+    return !!request && lifecycleReady && !bridgeReloadBusy && snapshot.settings.floatingPreviewInteraction==="on" && PreviewInteraction.enabled(snapshot.settings) && captureAllowedFor(request.monitor)
       && !pendingCloseIds[request.id] && !pendingPreviewFoldIds[request.id] && (!previewGeometryStates[request.id] || previewGeometryStates[request.id].ready)
       && snapshot.windows.some(function(window) {return window.id===request.id && window.phase==="stashed" && window.previewFolded!==true})
       && snapshot.monitors.some(function(monitor) {return monitor.name===request.monitor})
@@ -1043,7 +1046,7 @@ Item {
     options.floatingPreviewUpdate=["still","hover","live"]; options.floatingPreviewTitles=["shown","hidden"]
     options.floatingPreviewResizeRate=["realtime","balanced","release"]
     options.floatingPreviewFrame=["shown","hidden"]; options.floatingPreviewLock=["locked","unlocked"]
-    options.floatingPreviewInteractionResize=["off","on"]; options.floatingPreviewInteraction=["off","on"]; options.floatingPreviewActivation=["explicit","ignore","click"]
+    options.floatingPreviewInteractionResize=["off","on"]; options.floatingPreviewInteraction=["off","on","always"]; options.floatingPreviewActivation=["explicit","ignore","click"]
     options.floatingPreviewKeyboard=["mouse","click"]; options.floatingPreviewInteractionFps=["30","60"]
     options.floatingPreviewControls=["hover","always"]; options.floatingPreviewFullscreen=["preview","desktop"]
     var numericLimits={dockCornerRadius:64,dockOpacity:100,iconOpacity:100,previewDelay:1500,previewHideDelay:1000}

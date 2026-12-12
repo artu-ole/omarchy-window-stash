@@ -120,7 +120,7 @@ PanelWindow {
   function resetPreviewProportions(id) {return floatingPreviews.resetPreviewProportions(id)}
   readonly property bool contextMenuOpen:stash.contextOpen && stash.contextScreen===screen.name
   readonly property bool previewInteractionOwnsScreen:(!!stash.previewInteractionRequest && stash.previewInteractionRequest.monitor===screen.name) || (!!stash.previewInteractionPendingRequest && stash.previewInteractionPendingRequest.monitor===screen.name)
-  readonly property bool keyboardOpen: dialogOpen || floatingDock.open || contextMenuOpen || (floatingPreviewsExpanded && !previewInteractionOwnsScreen)
+  readonly property bool keyboardOpen: dialogOpen || floatingDock.open || contextMenuOpen || (floatingPreviewsExpanded && config.floatingPreviewInteraction!=="always" && !previewInteractionOwnsScreen)
   property bool pointerFocusHeld:false
   readonly property bool retainingPointerFocus:pointerFocusHeld && stash.pointerButtonHeld
   readonly property bool publicWindowFocused:Model.publicFocusClient(Hyprland.activeToplevel ? Hyprland.activeToplevel.lastIpcObject : null,stash.snapshot.windows)
@@ -473,7 +473,8 @@ PanelWindow {
       && (modelData.key.indexOf("floatingPreview")!==0 || surface.previewMode)
       && (modelData.key!=="floatingPreviewScale" || surface.config.floatingPreviewSizing==="preset")
       && (modelData.key!=="floatingPreviewResizeRate" || surface.config.floatingPreviewSizing!=="preset")
-      && (["floatingPreviewKeyboard","floatingPreviewInteractionFps","floatingPreviewControls","floatingPreviewFullscreen","floatingPreviewInteractionResize"].indexOf(modelData.key)<0 || surface.config.floatingPreviewInteraction==="on")
+      && (modelData.key!=="floatingPreviewActivation" || surface.config.floatingPreviewInteraction!=="always")
+      && (["floatingPreviewKeyboard","floatingPreviewInteractionFps","floatingPreviewControls","floatingPreviewFullscreen","floatingPreviewInteractionResize"].indexOf(modelData.key)<0 || surface.config.floatingPreviewInteraction!=="off")
     Layout.fillWidth:true; Layout.minimumWidth:0
     columns:width<Style.space(400) ? 1 : 2
     columnSpacing:surface.metrics.sm; rowSpacing:surface.metrics.xxs
@@ -717,7 +718,7 @@ PanelWindow {
   color: "transparent"
   anchors { top: true; left: true; bottom: true; right: true }
   exclusionMode: ExclusionMode.Ignore
-  WlrLayershell.namespace: previewMode && (config.floatingPreviewInteraction==="on"
+  WlrLayershell.namespace: previewMode && (config.floatingPreviewInteraction==="on" || config.floatingPreviewInteraction==="always"
     || (config.floatingPreviewSizing!=="preset" && config.floatingPreviewLock!=="locked")) && !dialogOpen && !contextMenuOpen
     ? "omarchy-window-stash-interactive-previews" : "omarchy-window-stash"
   WlrLayershell.layer: WlrLayer.Top
@@ -726,7 +727,7 @@ PanelWindow {
   // receive that fallback; public apps and native preview input keep focus.
   WlrLayershell.keyboardFocus: keyboardOpen
     ? (focusPrimed ? WlrKeyboardFocus.OnDemand : WlrKeyboardFocus.Exclusive)
-    : retainingPointerFocus || (!previewInteractionOwnsScreen && !publicWindowFocused) ? WlrKeyboardFocus.OnDemand : WlrKeyboardFocus.None
+    : retainingPointerFocus || (!previewInteractionOwnsScreen && !stash.alwaysPreviewActiveId && !publicWindowFocused) ? WlrKeyboardFocus.OnDemand : WlrKeyboardFocus.None
   visible: retainingPointerFocus || shelfModel.count>0 || shelf.reveal>0 || bubblesModel.count>0 || dialogReveal>0 || dialogOpen || floatingDock.present || floatingPreviews.present || contextMenu.visible || windowPreview.visible
   mask: Region {
     id: inputMask
@@ -1353,8 +1354,8 @@ PanelWindow {
           Text {
             visible:surface.previewMode
             text:surface.config.floatingPreviewSizing==="free"
-              ? "Drag a preview to move it. Corners keep its proportions; Super + corner drag or sides reshape it. Resize updates controls how closely the app follows. Click to restore."
-              : "Click a preview to restore. App groups expand into individual window previews."
+              ? "Drag a side to change proportions or a corner to scale. Super + right drag resizes from anywhere on an unlocked preview."
+              : "App groups expand into individual window previews."
             textFormat:Text.PlainText
             color:surface.popupColors.text
             font.family:surface.fonts.family; font.pixelSize:surface.fonts.caption
@@ -1384,31 +1385,34 @@ PanelWindow {
           Repeater {
             id:interactionRows
             model:[
-              {key:"floatingPreviewInteraction",label:"Interactive previews",values:["off","on"],labels:["Off","On"],section:"interaction"},
+              {key:"floatingPreviewInteraction",label:"Preview interaction",values:["off","on","always"],labels:["Off","Manual","Always"],section:"interaction"},
               {key:"floatingPreviewActivation",label:"Click on a passive preview",values:["explicit","ignore","click"],labels:["Restore window","Do nothing","Start interacting"],section:"interaction"},
               {key:"floatingPreviewKeyboard",label:"Application input",values:["mouse","click"],labels:["Mouse only","Mouse and keyboard"],section:"interaction"},
-              {key:"floatingPreviewInteractionResize",label:"Resize while interacting",values:["off","on"],labels:["Off","On"],section:"interaction"},
+              {key:"floatingPreviewInteractionResize",label:"Resize handles during interaction",values:["off","on"],labels:["Off","On"],section:"interaction"},
               {key:"floatingPreviewFullscreen",label:"Fullscreen",values:["preview","desktop"],labels:["Inside preview","On desktop"],section:"interaction"},
               {key:"floatingPreviewInteractionFps",label:"Active frame rate",values:["30","60"],labels:["Up to 30 FPS","Up to 60 FPS"],section:"interaction"},
-              {key:"floatingPreviewControls",label:"Controls when inactive",values:["hover","always"],labels:["On hover","Always shown"],section:"interaction"}
+              {key:"floatingPreviewControls",label:"Preview controls",values:["hover","always"],labels:["On hover","Always shown"],section:"interaction"}
             ]
             delegate:SettingChoice {}
           }
           StashShortcutField {
             id:interactionExitRow
             readonly property string canonicalDefault:(surface.stash.snapshot.shortcutDefaults || {}).floatingPreviewExitShortcut || ""
-            visible:surface.previewMode && surface.config.floatingPreviewInteraction==="on"
+            visible:surface.previewMode && surface.config.floatingPreviewInteraction!=="off"
             enabled:!!surface.stash.snapshot.shortcutDefaults
-            stash:surface.stash;settingKey:"floatingPreviewExitShortcut";label:"Stop interacting"
+            stash:surface.stash;settingKey:"floatingPreviewExitShortcut";label:surface.config.floatingPreviewInteraction==="always" ? "Release preview focus" : "Stop interacting"
             binding:surface.config.floatingPreviewExitShortcut===undefined ? canonicalDefault : surface.config.floatingPreviewExitShortcut
             defaultBinding:canonicalDefault
             animations:surface.animations;animationSpeed:surface.animationSpeed;foreground:surface.popupColors.text
           }
           Text {
-            visible:surface.previewMode && surface.config.floatingPreviewInteraction==="on"
-            text:surface.stash.previewInteractionError || "Interact sends input into the running app without restoring it. Use the preview controls to stop, restore, move or resize. Clicking elsewhere ends interaction. Native support is set up automatically; the app's saved window size stays unchanged."
+            visible:surface.previewMode && surface.config.floatingPreviewInteraction!=="off"
+            readonly property string inputError:surface.config.floatingPreviewInteraction==="always" ? surface.stash.previewSceneError || "" : surface.stash.previewInteractionError || ""
+            text:inputError || (surface.config.floatingPreviewInteraction==="always"
+              ? "Use the app directly in the preview. Use Restore for the full window or Manage for window actions."
+              : "Use Interact or Super + left click to enter the app. Clicking elsewhere ends interaction.")
             textFormat:Text.PlainText
-            color:surface.stash.previewInteractionError ? Commons.Color.urgent : surface.popupColors.text
+            color:inputError ? Commons.Color.urgent : surface.popupColors.text
             font.family:surface.fonts.family;font.pixelSize:surface.fonts.caption
             wrapMode:Text.Wrap;Layout.fillWidth:true;Layout.minimumWidth:0
           }

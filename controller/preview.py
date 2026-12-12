@@ -92,11 +92,16 @@ class PreviewBridge:
                       '1.31.0': (*('1.29.'+str(minor) for minor in range(1, 10)), '1.30.0'),
                       '1.31.1': (*('1.29.'+str(minor) for minor in range(1, 10)), '1.30.0', '1.31.0')}
         compatible['1.32.0'] = (*compatible['1.31.1'], '1.31.1')
+        compatible['1.33.0'] = (*compatible['1.32.0'], '1.32.0')
         versions.extend(compatible.get(self.version, ()))
         self.probe = PROBE + 'if not (' + ' or '.join('info.version == '+lua(value) for value in versions) + ") then error('" + RESTART_REQUIRED + "') end\n"
         self.ready = False
         self.generation = 0
         self.binary_path = None
+
+    def interaction_handoff(self, owner):
+        self.hypr.eval(self.probe+'assert(type('+API+'.interaction_handoff)=="function",'
+                       +lua(RESTART_REQUIRED)+'); local result,err='+API+'.interaction_handoff('+lua(owner)+'); assert(result,err)')
 
     def operation(self):
         # Test doubles do not connect to a compositor or need a session lock.

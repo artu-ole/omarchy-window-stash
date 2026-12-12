@@ -32,7 +32,7 @@ class StashFixture:
                               dpmsStatus=True,activeWorkspace=dict(id=3))]
         self.hypr = self
     def read(self, name):
-        return copy.deepcopy(dict(clients=self.clients,monitors=self.monitors)[name])
+        return copy.deepcopy(dict(clients=self.clients,monitors=self.monitors,binds=[])[name])
     def settings(self):
         return dict(self.preferences)
     @contextlib.contextmanager
@@ -47,7 +47,8 @@ class BridgeFixture:
         self.ensures = 0
     def ensure(self):
         self.ensures += 1
-    def update_targets(self, owner, targets):
+    def update_targets(self, owner, targets, always=None):
+        self.always = copy.deepcopy(always)
         self.targets = copy.deepcopy(targets)
         return dict(dragActive=False,targetId='',dropRevision=0,targetRevision=0)
     def release_targets(self, owner):
@@ -58,8 +59,8 @@ class DropValidationTests(unittest.TestCase):
     def setUp(self):
         self.stash, self.bridge = StashFixture(), BridgeFixture()
         self.keeper = DragKeeper(self.stash,self.bridge)
-    def sync(self, value=None):
-        return self.keeper.sync(dict(targets=[target() if value is None else value]))
+    def sync(self, value=None, *, always=False):
+        return self.keeper.sync(dict(targets=[target() if value is None else value], always=always))
     def test_exact_owned_source_is_bound_without_app_input_or_file_access(self):
         result = self.sync()
         self.assertEqual(result['count'],1)
@@ -112,6 +113,39 @@ class DropValidationTests(unittest.TestCase):
         self.assertEqual(self.sync()['count'],0)
         self.assertFalse(self.bridge.targets[0]['eligible'])
         self.assertNotIn('window',self.bridge.targets[0])
+    def test_always_reads_policy_from_settings_and_keeps_real_xwayland_inputs(self):
+        self.stash.preferences.update(floatingPreviewInteraction='always', floatingPreviewKeyboard='click',
+                                      floatingPreviewInteractionFps='30', floatingPreviewFullscreen='desktop')
+        self.stash.clients[0]['xwayland']=True
+        self.assertEqual(self.sync()['state'],'idle')
+        state=self.sync(always=True)
+        self.assertEqual(state['sceneOwner'],self.keeper.owner)
+        self.assertEqual(state['count'],1)
+        self.assertEqual(self.bridge.always,dict(keyboard=True,fps=30,fullscreen='desktop',
+                                                exitShortcut=dict(modmask=12,key='Escape')))
+        self.stash.preferences['floatingPreviewInteraction']='on'
+        self.sync(always=True)
+        self.assertIsNone(self.bridge.always)
+        self.assertFalse(self.bridge.targets[0]['eligible'])
+
+    def test_handoff_requires_the_same_registered_identity_output_and_restore_reason(self):
+        from unittest.mock import Mock
+        self.stash.preferences['floatingPreviewInteraction']='always'
+        self.sync(always=True)
+        self.stash.restore=Mock(return_value={'action':'restored'})
+        current=dict(self.keeper.registered)
+        status=dict(handoffId=ID,handoffMonitor='LEFT',handoffOwner='f'*32,handoffReason='source-fullscreen',
+                    desktopFullscreenPending=True)
+        for changes in (dict(handoffMonitor='OTHER'),dict(handoffReason='outside-click'),dict(handoffId='c'*32)):
+            self.keeper.finish_handoff(status|changes,current,self.stash.settings())
+        self.keeper.finish_handoff(status,{(ID,'LEFT'):current[(ID,'LEFT')]|{'pid':999}},self.stash.settings())
+        self.stash.restore.assert_not_called()
+        self.bridge.interaction_handoff=Mock()
+        self.keeper.finish_handoff(status,current,self.stash.settings())
+        self.assertEqual(self.stash.restore.call_args.kwargs['handoff_owner'],status['handoffOwner'])
+        self.assertEqual(self.stash.restore.call_args.kwargs['expected']['stableId'],'11')
+        self.bridge.interaction_handoff.assert_called_once_with(status['handoffOwner'])
+
     def test_initially_disabled_stale_or_blocked_scenes_never_load_native_code(self):
         for kind in ('mode','interaction','display','stale','blocker'):
             with self.subTest(kind=kind):
@@ -134,7 +168,7 @@ class DropValidationTests(unittest.TestCase):
             item=target();item[key]=value;examples.append({'targets':[item]})
         item=target();item['bounds']['width']=float('nan');examples.append({'targets':[item]})
         item=target();item['excludeRects']=[item['rect']]*17;examples.append({'targets':[item]})
-        examples.extend(({'targets':[target(),target()]},{'targets':[target()]*129},{'targets':{},'unknown':1}))
+        examples.extend(({'targets':[target(),target()]},{'targets':[target()]*129},{'targets':{},'unknown':1},{'targets':[], 'always':1}))
         for value in examples:
             with self.subTest(value=value),self.assertRaises(ValueError):targets_request(value)
 

@@ -20,6 +20,7 @@ PRELUDE = r'''
 #include <cstdint>
 #include <memory>
 #include <optional>
+#include <set>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -30,6 +31,8 @@ template<class T> struct WP:std::weak_ptr<T> {
  explicit operator bool() const{return !this->expired();}
 };
 using Clock=std::chrono::steady_clock;
+using xkb_keysym_t=uint32_t;
+constexpr xkb_keysym_t XKB_KEY_NoSymbol=0;
 struct Vector2D {
  double x=0,y=0;
  Vector2D& operator+=(const Vector2D& value) {x+=value.x;y+=value.y;return *this;}
@@ -91,12 +94,13 @@ bool sourceHasConstraint(const Identity& identity){return identity.window.lock()
 SourceGeometry sourceGeometryDetails(const Identity& identity){return{identity.window.lock()->ready};}
 struct CWLDataDeviceProtocol {bool active=false,focusedDevice=true;int aborts=0;bool dndActive() const{return active;}void abortDndIfPresent(){++aborts;active=false;focusedDevice=false;}};
 namespace PROTO {auto data=std::make_unique<CWLDataDeviceProtocol>();}
-struct Input {Vector2D position{480,244};std::vector<int> m_exclusiveLSes;Vector2D getMouseCoordsInternal() const{return position;}};
+struct Input {Vector2D position{480,244};std::vector<int> m_exclusiveLSes;Vector2D getMouseCoordsInternal() const{return position;}bool isConstrained() const{return false;}};
 auto g_pInputManager=std::make_unique<Input>();
 struct Lock {bool locked=false;bool isSessionLocked() const{return locked;}};
 auto g_pSessionLockManager=std::make_unique<Lock>();
 struct Signal {int calls=0;void emit(){++calls;}};
-struct CSeatManager {struct {WP<CWLSurfaceResource> dndPointerFocus;} m_state;struct {Signal dndPointerFocusChange;} m_events;};
+struct SeatGrab {bool m_pointer=true;};
+struct CSeatManager {SP<SeatGrab> m_seatGrab;struct {WP<CWLSurfaceResource> dndPointerFocus;} m_state;struct {Signal dndPointerFocusChange;} m_events;};
 auto g_pSeatManager=std::make_unique<CSeatManager>();
 using wl_fixed_t = int32_t;
 wl_fixed_t wl_fixed_from_double(double value) {return std::lround(value*256);}
@@ -111,6 +115,15 @@ CFunctionHook *dragFocusHook,*dragEnterHook,*dragMotionHook,*dragFinishHook;
 bool superClickSurfaceValid(const SP<CWLSurfaceResource>& surface){return surface && surface->preview;}
 bool reloadPending=false,dragDropSupported=true,cancellingDrag=false,dragObserved=false,startingDrag=false,dragPreviewUsed=false;
 uint32_t dragTargetRevision=0,dragDropRevision=0;
+struct Layout {Layout* dragController(){return this;}bool target() const{return false;}};
+auto g_layoutManager=std::make_unique<Layout>();
+bool ownsPopupGrab(const PHLWINDOW&){return false;}
+bool endingInteraction=false;
+struct Interaction {std::string sceneOwner;};
+struct EndedInteraction {std::string sceneOwner,id;bool restoreRequested=true,handedOff=false;Clock::time_point handoffDeadline;};
+std::optional<Interaction> interaction;
+std::vector<EndedInteraction> endedInteractions;
+std::set<uint32_t> ordinaryButtons,releasedButtons;
 '''
 
 CALLER = r'''
@@ -132,6 +145,23 @@ int main(){
  Identity identity{"exact","window-stash-exact",reinterpret_cast<uintptr_t>(window.get()),window->pid,window->m_stableID,window};
  DragTarget target{identity,monitor,{190,90,420,270},{200,100,400,240},{},1,true};
  dragTargetOwners["owner"]={Clock::now()+std::chrono::seconds(2),{target}};
+ std::string scene;
+ assert(!alwaysTarget({480,244},scene)); // Manual DND registration grants no input.
+ dragTargetOwners["owner"].always.emplace();
+ assert(alwaysTarget({480,244},scene) && scene=="owner");
+ window->m_isX11=true;
+ assert(alwaysTarget({480,244},scene) && !dragHitAt({480,244}).destination);
+ window->m_isX11=false;
+ ordinaryButtons.insert(272);
+ assert(!alwaysTarget({480,244},scene)); // A public application owns this physical grab.
+ ordinaryButtons.clear();
+ endedInteractions.push_back({"owner",identity.id,true,false,Clock::now()+std::chrono::seconds(2)});
+ assert(!alwaysTarget({480,244},scene)); // A requested restoration cannot be re-entered.
+ endedInteractions.back().handoffDeadline=Clock::now();
+ assert(alwaysTarget({480,244},scene));
+ interaction.emplace();assert(!alwaysTarget({480,244},scene));
+ interaction.reset();
+ dragTargetOwners["owner"].always.reset();
  auto hit=dragHitAt({480,244});assert(hit.destination && hit.destination->identity.id==identity.id);
  assert(std::abs(hit.local.x-700)<.001 && std::abs(hit.local.y-360)<.001);
  assert(!dragHitAt({195,95}).destination); // Title/frame never falls through.
@@ -227,7 +257,7 @@ class DragDropNativeTests(unittest.TestCase):
     def test_owned_hit_testing_coordinate_mapping_and_lifecycle(self):
         source=(ROOT/'native/preview.cpp').read_text()
         structures='\n'.join(re.search(r'^struct '+name+r' \{.*?^\};',source,re.M|re.S)[0]
-                             for name in ('DragTarget','DragTargetLease','DragDestination','DragFeedback','DragHit'))
+                             for name in ('InputPolicy','DragTarget','DragTargetLease','DragDestination','DragFeedback','DragHit'))
         state='''
 std::unordered_map<std::string,DragTargetLease> dragTargetOwners;
 std::optional<DragDestination> dragDestination;
@@ -237,7 +267,8 @@ std::optional<DragFeedback> dragFeedback;
         names=(('void','postPreviewEvent'),('bool','hasExclusiveKeyboardLayer'),('bool','sameWindow'),('bool','protocolDragActive'),('bool','validDragIdentity'),
                ('void','emitDragTarget'),('void','setDragDestination'),('void','cancelPreviewDrag'),
                ('void','cancelSourceDrag'),('bool','dragTargetAvailable'),('bool','dragTargetPhysicallyVisible'),('bool','dragDestinationRegistered'),
-               ('DragHit','dragHitAt'),('bool','consumeDragActivation'),('void','synchronizeDrag'),
+               (r'const DragTarget\*','frontTarget'),('DragHit','dragHitAt'),('bool','pendingAlwaysHandoff'),
+               (r'const DragTarget\*','alwaysTarget'),('bool','consumeDragActivation'),('void','synchronizeDrag'),
                ('void','dragPointerFocus'),('void','dragEnter'),('void','dragMotion'),('void','dragFinish'))
         functions='\n'.join(production_function(result,name) for result,name in names)
         with tempfile.TemporaryDirectory(prefix='stash-drag-drop-native-') as temporary:

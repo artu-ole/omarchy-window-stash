@@ -111,7 +111,16 @@ ShellRoot {
           fake.captureAllowed=true;root.phase=6;root.ticks=0
         } else if(root.phase===6 && root.ticks>=4) {
           check(process().starts===4,"Visible capture did not restore the drop registry")
+          fake.snapshot={settings:{presentation:"previews",floatingPreviewInteraction:"always"}}
+          var owner="a".repeat(32)
+          drops.message({state:"ready",sceneOwner:owner,activeId:"",hoverId:"first",alwaysRevision:1})
+          check(drops.hoverId==="first" && drops.activeId==="","Hover stole active focus")
+          check(drops.nativeEvent("window-stash-always",owner+",2,first,"),"Always press event lost")
+          drops.message({state:"ready",sceneOwner:owner,activeId:"",hoverId:"first",alwaysRevision:1})
+          check(drops.activeId==="first" && !drops.hoverId,"Stale renewal overrode native input")
+          check(!drops.nativeEvent("window-stash-always","b".repeat(32)+",3,,first"),"Unrelated scene received feedback")
           enable(false)
+          check(!drops.hoverId && !drops.activeId,"Disabled Always retained native focus")
           check(!drops.wanted && !process().running,"Interaction Off retained a passive DND destination")
           fake.stopping=true
           console.log("PREVIEW_DROP_TARGETS_QT_PASS");Qt.quit()

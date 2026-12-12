@@ -35,6 +35,9 @@ for (const invalid of [{...image,width:0}, {...image,height:-1}, {...image,x:NaN
 for (const serial of [0,-1,1.5,'1',2147483648]) assert.equal(model.request(serial,'window','DP-2','card',image,[],settings),null);
 assert.equal(model.request(1,'window','DP-2','card',image,[],{...settings,floatingPreviewInteraction:'off'}),null);
 assert.equal(model.request(1,'window','DP-2','card',image,[],{...settings,presentation:'dock'}),null);
+const always = {...settings, floatingPreviewInteraction:'always'};
+assert.equal(model.enabled(always), true);
+assert.equal(model.request(1,'window','DP-2','card',image,[],always),null);
 const keyboard = plain(model.request(8,'window','DP-2','card',image,[],{...settings,floatingPreviewKeyboard:'click',floatingPreviewInteractionFps:'30'}));
 assert.equal(keyboard.keyboard,true);assert.equal(keyboard.fps,30);
 assert.equal(plain(model.request(8,'window','DP-2','card',image,[],{...settings,floatingPreviewFullscreen:'desktop'})).fullscreen,'desktop');

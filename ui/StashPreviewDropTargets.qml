@@ -4,19 +4,25 @@ import Quickshell.Io
 import Quickshell.Hyprland
 import "PreviewInteraction.js" as Interaction
 
-// This registry grants no pointer/keyboard input. Its pipe lifetime owns the
-// visible, exact miniature destinations for ordinary Wayland file drags.
+// One worker owns the visible scene for file drops and Always input. The
+// controller reads the user's policy before granting a native input lease.
 Item {
   id:drops
   required property var stash
   property var targets:[]
   readonly property bool wanted:!stash.stopping && !stash.bridgeReloadBusy && stash.lifecycleReady && stash.captureAllowed
     && Interaction.enabled(stash.snapshot.settings) && targets.some(function(target) {return target.eligible===true})
-  readonly property string requestStamp:JSON.stringify({targets:targets})
+  readonly property string requestStamp:JSON.stringify(always ? {targets:targets,always:true} : {targets:targets})
   readonly property string bridgeStamp:JSON.stringify(stash.bridgeSupportStatus)
   property bool attempted:false
   property var status:({state:"idle"})
   property string error:""
+  readonly property bool always:wanted && stash.snapshot.settings.floatingPreviewInteraction==="always"
+  property string sceneOwner:""
+  property string activeId:""
+  property string hoverId:""
+  property real alwaysRevision:-1
+  onAlwaysChanged:clearAlways()
   property string targetId:""
   property string lastTargetId:""
   property string postDropId:""
@@ -25,12 +31,15 @@ Item {
   readonly property var feedbackIds:[targetId,postDropId].filter(function(id,index,ids) {return id && ids.indexOf(id)===index})
   onWantedChanged: {
     if(!wanted) {
-      startDelay.stop();attempted=false;status={state:"idle"};error="";clearFeedback()
+      startDelay.stop();attempted=false;status={state:"idle"};clearFeedback()
+      if(stash.snapshot.settings.floatingPreviewInteraction!=="always") error=""
       if(stash.bridgeReloadBusy) {eventRevision=0;dropRevision=0}
       if(worker.running) {worker.write('{"targets":[]}\n');worker.signal(15)}
     } else startDelay.restart()
   }
   onRequestStampChanged: {
+    if(activeId && !eligible(activeId)) activeId=""
+    if(hoverId && !eligible(hoverId)) hoverId=""
     if(targetId && !eligible(targetId)) targetId=""
     if(lastTargetId && !eligible(lastTargetId)) lastTargetId=""
     if(postDropId && !eligible(postDropId)) {postDropId="";postDropGrace.stop()}
@@ -47,7 +56,12 @@ Item {
   function message(value) {
     if(!wanted || !value || ["starting","building","loading","ready","idle","paused","disabled","unavailable"].indexOf(value.state)<0) return
     status=value
-    error=value.state==="unavailable" ? String(value.error || "Preview file drops are unavailable") : ""
+    error=value.state==="unavailable" ? String(value.error || (always ? "Always interactive previews are unavailable" : "Preview file drops are unavailable")) : ""
+    if(value.state!=="ready") clearAlways()
+    if(always && value.state==="ready" && typeof value.sceneOwner==="string" && /^[0-9a-f]{32}$/.test(value.sceneOwner)) {
+      if(sceneOwner!==value.sceneOwner) {clearAlways();sceneOwner=value.sceneOwner}
+      updateAlways(value.sceneOwner,value.alwaysRevision,value.activeId,value.hoverId)
+    }
     if(value.state==="unavailable") clearFeedback()
     if(value.state==="ready" && Number.isSafeInteger(value.targetRevision) && value.targetRevision>eventRevision) {
       eventRevision=value.targetRevision
@@ -61,9 +75,22 @@ Item {
     }
   }
   function eligible(id) {return typeof id==="string" && !!id && targets.some(function(target) {return target.eligible===true && target.id===id})}
-  function clearFeedback() {targetId="";lastTargetId="";postDropId="";postDropGrace.stop()}
+  function clearAlways() {sceneOwner="";alwaysRevision=-1;activeId="";hoverId=""}
+  function updateAlways(owner,revision,active,hovered) {
+    if(!always || !sceneOwner || owner!==sceneOwner || !Number.isSafeInteger(revision) || revision<0
+        || revision<alwaysRevision || typeof active!=="string" || typeof hovered!=="string") return false
+    alwaysRevision=revision
+    activeId=eligible(active) ? active : ""
+    hoverId=eligible(hovered) ? hovered : ""
+    return true
+  }
+  function clearFeedback() {clearAlways();targetId="";lastTargetId="";postDropId="";postDropGrace.stop()}
   function dropped(id) {postDropId=id;postDropGrace.restart()}
   function nativeEvent(name,data) {
+    if(name==="window-stash-always" && always) {
+      var state=String(data || "").split(",")
+      return state.length===4 && /^\d+$/.test(state[1]) && updateAlways(state[0],Number(state[1]),state[2],state[3])
+    }
     if(name!=="window-stash-drag-target" || !wanted) return false
     var parts=String(data || "").split(",")
     if(parts.length!==3 || !/^\d+$/.test(parts[0]) || ["enter","leave","drop","end"].indexOf(parts[1])<0) return false

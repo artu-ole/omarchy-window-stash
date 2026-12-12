@@ -47,12 +47,12 @@ function exclusions(image,overlays,clip) {
   }
   return values.slice(0,16)
 }
-function enabled(settings) {return !!settings && settings.presentation==="previews" && settings.floatingPreviewInteraction==="on"}
+function enabled(settings) {return !!settings && settings.presentation==="previews" && ["on","always"].indexOf(settings.floatingPreviewInteraction)>=0}
 function matches(request,id,monitor,key) {
   return !!request && request.id===id && request.monitor===monitor && (key===undefined || request.viewKey===key)
 }
 function request(serial,id,monitor,key,rect,excludeRects,settings) {
-  if(!enabled(settings) || !Number.isInteger(serial) || serial<=0 || serial>2147483647 || typeof id!=="string" || !id
+  if(!enabled(settings) || settings.floatingPreviewInteraction!=="on" || !Number.isInteger(serial) || serial<=0 || serial>2147483647 || typeof id!=="string" || !id
       || typeof monitor!=="string" || !monitor || !validRect(rect)) return null
   return {serial:serial,id:id,monitor:monitor,viewKey:key,rect:rectCopy(rect),
     excludeRects:(excludeRects || []).filter(validRect).slice(0,16).map(rectCopy),
