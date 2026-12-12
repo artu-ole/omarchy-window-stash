@@ -198,3 +198,23 @@ const resizedAdapted=geometry.resize({x:200,y:200,width:280,height:140},adjusted
 near(resizedAdapted.width/resizedAdapted.height,2)
 assert.deepEqual(original.size,[600,900])
 console.log('Floating preview capture geometry: verified source aspect drives layout, group tiles and resize without changing restore records')
+
+{
+  const groups=['a','b','c'].map(key=>({key,windows:[{id:key,size:[640,420]}]}))
+  const saved={'preview:a':[130,150,280],'preview:b':[210,150,280]}
+  for(const edges of [false,true]){
+    const options={overlap:true,edges}
+    const cards=geometry.layout(groups,saved,{},area,options).cards
+    assert.ok(overlaps(cards['preview:a'],cards['preview:b']))
+    assert.equal(cards['preview:a'].page,cards['preview:b'].page)
+    assert.ok(!overlaps(cards['preview:a'],cards['preview:c'])&&!overlaps(cards['preview:b'],cards['preview:c']))
+    if(!edges){near(cards['preview:a'].x,130);near(cards['preview:b'].x,210)}
+    const packed=geometry.layout(groups,saved,{},area,{edges}).cards
+    assert.ok(!overlaps(packed['preview:a'],packed['preview:b']))
+  }
+  const exactFit={x:0,y:0,width:282,height:185}
+  const view=geometry.layout(groups,saved,{},exactFit,{overlap:true,edges:false})
+  assert.equal(view.cards['preview:a'].page,0);assert.equal(view.cards['preview:b'].page,0)
+  assert.equal(view.cards['preview:c'].page,1,'A newly stashed window remains accessible on a full output')
+}
+console.log('Preview overlap preserves deliberate placement, edge gravity, packed defaults and reachable new previews')

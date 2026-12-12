@@ -105,6 +105,7 @@ Item {
   readonly property bool controlsOutside:interactionBar.visible && !!interactionBar.placement
   readonly property Region managementRegion:Region { item:interactionBar; onChanged:card.inputChanged() }
   signal inputChanged()
+  signal raiseRequested()
   signal movePressed()
   signal moveRequested(real x,real y)
   signal moveReleased()
@@ -231,7 +232,7 @@ Item {
     if(resume) resizeResume={id:record.id,identity:shortcutIdentity(),key:key,policy:resizePolicy,epoch:epoch,shortcut:!!modifierGesture}
     resizeModifierGesture=!!modifierGesture
     resizeFreeAspect=!!freeAspect && corner.indexOf("-")>=0
-    resizeGestureCorner=corner;resizing=true;resizePressed(corner)
+    raiseRequested();resizeGestureCorner=corner;resizing=true;resizePressed(corner)
     if(resume) endNativeInteraction("preview-resize")
     return resizing
   }
@@ -382,6 +383,7 @@ Item {
   }
   function beginNativeInteraction() {
     if(config.floatingPreviewInteraction!=="on" || !interactionReady(false)) return false
+    raiseRequested()
     claimedInteractionKey=key
     leasedRecord=record
     var accepted=stash.beginPreviewInteraction(record,screenName,key,nativeImageRect(),nativeExcludeRects())
@@ -457,7 +459,7 @@ Item {
     for(var i=0;i<resizeRepeater.count;i++) {var handle=resizeRepeater.itemAt(i);if(handle) handles.push({corner:corners[i],rect:rectOf(handle),visible:handle.opacity>0,enabled:handle.enabled})}
     var edges=["left","right","top","bottom"]
     for(var j=0;j<edgeRepeater.count;j++) {var edge=edgeRepeater.itemAt(j);if(edge) handles.push({corner:edges[j],rect:rectOf(edge),visible:edge.opacity>0,enabled:edge.enabled})}
-    return {key:key,recordId:displayRecord ? displayRecord.id : "",rect:rect,x:rect.x,y:rect.y,width:width,height:height,
+    return {key:key,z:z,recordId:displayRecord ? displayRecord.id : "",rect:rect,x:rect.x,y:rect.y,width:width,height:height,
       imageRect:rectOf(thumbnail),resizeRect:handles.length ? handles[3].rect : null,resizeRects:handles,
       titleVisible:titleVisible,frameVisible:frameVisible,hovered:hovered,held:held,moving:moving,resizing:resizing,aspectOverride:aspectOverride,geometryReady:geometryReady,geometryReason:geometryReason,
       groupCount:group ? group.windows.length : 0,visible:visible,presence:presence,image:thumbnail.details(),
@@ -503,7 +505,7 @@ Item {
     visible:card.keyboardFocused
     color:"transparent"
     border.color:Commons.Color.accent
-    border.width:Math.max(1,Style.normalBorderWidth)
+    border.width:Math.max(1,Math.min(2,Style.focusBorderWidth))
   }
   Timer {id:sourceObservation;interval:0;onTriggered:card.observeSourceAspect()}
   Timer {id:interactionGeometry;interval:0;onTriggered:card.syncNativeInteraction()}
@@ -566,6 +568,7 @@ Item {
     property bool dragging:false
     property bool suppressed:false
     onPressed:function(mouse) {
+      card.raiseRequested()
       start=mapToItem(card.coordinateRoot,mouse.x,mouse.y);origin=Qt.point(card.x,card.y)
       dragging=false;suppressed=card.alwaysInteraction
       if(!suppressed && mouse.button===Qt.LeftButton && card.canMove) card.movePressed()
@@ -660,7 +663,7 @@ Item {
       foreground:card.interactionBusy || card.resizeResumePending ? Commons.Color.accent : card.popupColors.text
       animations:card.animations;animationSpeed:card.animationSpeed
       enabled:card.interactive && (card.interactionBusy || card.resizeResumePending || (card.lifecycleAvailable && card.geometryReady && card.interactionFullyVisible && thumbnail.hasContent && thumbnail.eligible))
-      onPressed:activeAtPress=card.interactionBusy || card.resizeResumePending
+      onPressed: {card.raiseRequested();activeAtPress=card.interactionBusy || card.resizeResumePending}
       onCanceled:activeAtPress=false
       onClicked: {
         var stopping=activeAtPress || card.interactionBusy || card.resizeResumePending;activeAtPress=false
@@ -683,7 +686,7 @@ Item {
       iconText:card.interactionBusy || card.resizeResumePending ? "✥" : "≡"
       tooltipText:card.interactionBusy || card.resizeResumePending ? "Stop interacting to move" : "Window actions"
       foreground:card.popupColors.text;animations:card.animations;animationSpeed:card.animationSpeed
-      onPressed:activeAtPress=card.interactionBusy || card.resizeResumePending
+      onPressed: {card.raiseRequested();activeAtPress=card.interactionBusy || card.resizeResumePending}
       onCanceled:activeAtPress=false
       onClicked: {
         var managing=activeAtPress || card.interactionBusy || card.resizeResumePending;activeAtPress=false

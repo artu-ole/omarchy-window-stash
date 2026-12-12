@@ -2387,6 +2387,10 @@ void mouseButton(const IPointer::SButtonEvent& event, Event::SCallbackInfo& info
     interaction->lastGlobal = position;
     if (pressed) {
         if (interaction->buttons.empty()) {
+            if (!interaction->sceneOwner.empty()) {
+                if (const auto monitor = interaction->monitor.lock())
+                    postPreviewEvent("window-stash-preview-press", interaction->sceneOwner + "," + interaction->identity.id + "," + monitor->m_name);
+            }
             interaction->grab = point.surface;
             interaction->grabOffset = point.root - point.local;
         }

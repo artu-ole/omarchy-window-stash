@@ -174,8 +174,11 @@ function layout(groups, saved, drafts, area, options) {
     var group=entry.group,key="preview:"+group.key,d=sizes[key],value=drafts[key] || saved[key],slot=available[entry.index%capacity]
     var preferred=position({x:value && value.length>=2 ? value[0] : slot.x,y:value && value.length>=2 ? value[1] : slot.y,width:d.width,height:d.height},area),p=null,pageIndex=0
     for(;pageIndex<packed.length;pageIndex++) {
-      if(packed[pageIndex].length>=capacity) continue
-      p=placement(preferred,d,packed[pageIndex],area,available,options.edges!==false);if(p) break
+      if(options.overlap!==true && packed[pageIndex].length>=capacity) continue
+      // Only a user-positioned card may cover another. A new card still
+      // finds a visible free slot, or gets its own page if none fits.
+      var occupied=options.overlap===true && entry.saved ? [] : packed[pageIndex]
+      p=placement(preferred,d,occupied,area,available,options.edges!==false);if(p) break
     }
     if(!p) {packed.push([]);pageIndex=packed.length-1;p=placement(preferred,d,[],area,available,options.edges!==false)}
     var rect={x:p.x,y:p.y,width:d.width,height:d.height,aspectOverride:d.aspectOverride,page:pageIndex,index:entry.index}

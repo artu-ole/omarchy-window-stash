@@ -14,6 +14,7 @@ function create(options) {
   options=options || {}
   return {bodies:{},order:[],area:options.area || {x:0,y:0,width:1920,height:1080},
     snapEdges:options.snapEdges===undefined ? true : options.snapEdges,
+    allowOverlap:options.allowOverlap===true,
     physicsEnabled:options.physicsEnabled===undefined ? true : options.physicsEnabled,
     animations:options.animations || "full",animationScale:options.animationScale>0 ? options.animationScale : 1,time:0,accumulator:0,frames:0,
     moved:{},activities:{},settlements:{},configKey:"",overcrowded:false}
@@ -54,9 +55,9 @@ function validPoint(w,b,x,y) {
 function destination(w,b,x,y,preferred) {
   var r=bounds(w,b)
   x=clamp(x,r.left,r.right);y=clamp(y,r.top,r.bottom)
-  if (w.overcrowded) {
+  if (w.overcrowded || w.allowOverlap) {
     var crowdedEdge=w.snapEdges ? edgeTargets(w,b,x,y)[0] : {x:x,y:y,edge:""}
-    return {x:crowdedEdge.x,y:crowdedEdge.y,edge:crowdedEdge.edge,crowded:true}
+    return {x:crowdedEdge.x,y:crowdedEdge.y,edge:crowdedEdge.edge,crowded:!w.allowOverlap}
   }
   if (!w.snapEdges) {
     if (validPoint(w,b,x,y)) return {x:x,y:y,edge:"",crowded:false}
@@ -156,12 +157,12 @@ function begin(w,b,vx,vy) {
   } else b.phase="physics"
   b.moving=true;activity(w,b)
 }
-function configure(w,area,snapEdges,physicsEnabled,animations) {
-  var next={area:area,snapEdges:snapEdges,physicsEnabled:physicsEnabled,animations:animations}
+function configure(w,area,snapEdges,physicsEnabled,animations,allowOverlap) {
+  var next={area:area,snapEdges:snapEdges,physicsEnabled:physicsEnabled,animations:animations,allowOverlap:allowOverlap===true}
   var signature=JSON.stringify(next)
   if (signature===w.configKey) return false
   w.configKey=signature;w.area={x:area.x,y:area.y,width:area.width,height:area.height}
-  w.snapEdges=snapEdges;w.physicsEnabled=physicsEnabled;w.animations=animations;updateDensity(w)
+  w.allowOverlap=next.allowOverlap;w.snapEdges=snapEdges;w.physicsEnabled=physicsEnabled;w.animations=animations;updateDensity(w)
   w.order.forEach(function(key) {
     var b=w.bodies[key];b.crowded=false;limit(w,b,false);moved(w,b)
     // A modal/menu may hold a resting item while its placement setting changes.
@@ -301,7 +302,7 @@ function resolvePair(w,a,b) {
   if (ib) moved(w,b)
 }
 function collisions(w) {
-  if (!physical(w) || w.overcrowded) return
+  if (!physical(w) || w.overcrowded || w.allowOverlap) return
   for (var pass=0;pass<3;pass++) collisionPairs(w).forEach(function(pair) { resolvePair(w,pair[0],pair[1]) })
 }
 function drag(w,key,x,y,t) {
@@ -336,6 +337,7 @@ function freeze(w,key,value) {
 }
 function active(w) { return w.order.some(function(key) { var b=w.bodies[key];return !b.frozen && (b.held || b.moving) }) }
 function overlapDepth(w,b) {
+  if (w.allowOverlap) return 0
   var depth=0
   w.order.forEach(function(key) {
     var other=w.bodies[key]

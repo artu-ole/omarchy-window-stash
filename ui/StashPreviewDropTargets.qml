@@ -89,6 +89,12 @@ Item {
   function clearFeedback() {clearAlways();targetId="";lastTargetId="";postDropId="";postDropGrace.stop()}
   function dropped(id) {postDropId=id;postDropGrace.restart()}
   function nativeEvent(name,data) {
+    if(name==="window-stash-preview-press" && always && stash.snapshot.settings.floatingPreviewOverlap==="allow") {
+      var press=String(data || "").split(",")
+      if(press.length<3 || press[0]!==sceneOwner || !eligible(press[1])) return false
+      stash.previewContentPressed(press.slice(2).join(","),press[1])
+      return true
+    }
     if(name==="window-stash-always" && always) {
       var state=String(data || "").split(",")
       return state.length>=4 && /^\d+$/.test(state[1]) && updateAlways(state[0],Number(state[1]),state[2],state[3],state.slice(4).join(","))

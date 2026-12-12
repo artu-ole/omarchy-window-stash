@@ -45,6 +45,42 @@ def focused_previews(session):
     return [card['recordId'] for card in view['cards'] + view['tiles'] if card['interaction']['keyboardFocused']]
 
 
+def check_overlap(session, a, b, first_log, second_log):
+    configure('floatingPreviewOverlap', 'allow')
+    seed(session, b, 270, 160, 280)
+    first, second = [ready(session, record)['imageRect'] for record in (a, b)]
+    shared_x = (second['x'] + first['x'] + first['width']) / 2
+    assert second['x'] < shared_x < first['x'] + first['width']
+    y = max(first['y'],second['y']) + min(first['height'],second['height'])*.55
+    exposed_a = ((first['x']+second['x'])/2, y)
+    exposed_b = ((first['x']+first['width']+second['x']+second['width'])/2, y)
+
+    def above(front, back):
+        targets = {v['id']:v['order'] for v in shell('status')['previewDrops']['targets'] if v['eligible']}
+        return (targets.get(front['id'], -1) > targets.get(back['id'], -1)
+                and card(session, front)['z'] > card(session, back)['z'])
+
+    def routed(point, log):
+        before = count(log, 'release')
+        click(session, point)
+        wait(lambda: count(log, 'release') == before+1, 'Click did not reach the visibly frontmost preview')
+
+    for front, back, exposed, front_log, back_log, back_point in (
+            (a, b, exposed_a, first_log, second_log, exposed_b),
+            (b, a, exposed_b, second_log, first_log, exposed_a)):
+        routed(exposed, front_log)
+        wait(lambda: above(front, back), 'Press did not persistently raise the preview on its monitor')
+        count_before = count(back_log, 'scroll')
+        session.move(*back_point)
+        scroll(session.pointer)
+        wait(lambda: count(back_log, 'scroll') > count_before, 'Uncovered rear preview did not receive scroll')
+        assert above(front, back), 'Hovering or scrolling a rear card raised it'
+        routed((shared_x, y), front_log)
+    seed(session, b, 540, 160, 280)
+    configure('floatingPreviewOverlap', 'prevent')
+    print('PASS overlapping app input, persistent click-to-front, independent hover and wheel routing', flush=True)
+
+
 def check_stale_scene(session, records, logs):
     a, b = records
     windows = {w['id']: w for w in preview_records(records, h.read('clients'), [a['id'], b['id']])}
@@ -96,6 +132,7 @@ def main():
         session.move(*outside)
         wait(lambda: scene_ready((a, b)), 'Two eligible preview targets failed to register', timeout=150)
         check_stale_scene(session, [a, b], [first_log, second_log])
+        check_overlap(session, a, b, first_log, second_log)
         click(session, outside)
         a_point, b_point = center(session, a), center(session, b)
         presses, releases = count(first_log, 'press'), count(first_log, 'release')

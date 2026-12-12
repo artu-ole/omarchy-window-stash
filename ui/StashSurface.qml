@@ -1297,6 +1297,7 @@ PanelWindow {
             model:[
               {key: "dockSide", label: "Dock side", values: ["bottom", "top", "left", "right"], labels: ["Bottom", "Top", "Left", "Right"], section: "placement"},
               {key: "staticDockLock", label: "Static dock position", values: ["locked", "unlocked"], labels: ["Locked", "Unlocked"], section: "placement"},
+              {key: "floatingPreviewOverlap", label: "Preview overlap", values: ["prevent", "allow"], labels: ["Prevent", "Allow"], section: "placement"},
               {key: "floatingPreviewLock", label: "Preview placement", values: ["unlocked", "locked"], labels: ["Unlocked", "Locked"], section: "placement"},
               {key: "floatingDirection", label: "Floating dock direction", values: ["vertical", "horizontal"], labels: ["Vertical", "Horizontal"], section: "placement"},
               {key: "floatingPlacement", label: "Floating placement", values: ["edges", "free"], labels: ["Snap to edges", "Free placement"], section: "placement"}

@@ -27,6 +27,32 @@ Item {
   property bool active:false
   property bool blocked:false
   property bool captureAllowed:true
+  readonly property bool allowOverlap:config.floatingPreviewOverlap==="allow"
+  // Front to back on this output. New groups start above existing cards.
+  property var stacking:[]
+  function syncStack() {
+    var keys=previewGroups.map(function(group) {return group.key})
+    var next=allowOverlap ? keys.filter(function(key) {return stacking.indexOf(key)<0})
+      .concat(stacking.filter(function(key) {return keys.indexOf(key)>=0})) : []
+    if(JSON.stringify(next)!==JSON.stringify(stacking)) stacking=next
+  }
+  function raiseGroup(key) {
+    var index=stacking.indexOf(key)
+    if(!allowOverlap || index<0) return
+    var manual=stash.previewInteractionRequest
+    if(manual && manual.monitor===screenName && manual.viewKey!=="preview:"+key
+        && !(expandedKey===key && expandedRecords.some(function(w) {return w.id===manual.id}))) stash.endPreviewInteraction("outside-click")
+    if(index===0) return
+    stacking=[key].concat(stacking.slice(0,index),stacking.slice(index+1))
+  }
+  onPreviewGroupsChanged:syncStack()
+  onAllowOverlapChanged: {
+    syncStack()
+    // Repack from saved coordinates. Settling the old simulation would
+    // overwrite deliberate overlap as the new layout moves the cards apart.
+    cardList().forEach(function(card) {world.remove(card.key);card.registered=false})
+    scheduleLayout()
+  }
   property var drafts:({})
   property var pendingDrafts:({})
   property var observedSizes:({})
@@ -50,7 +76,7 @@ Item {
   readonly property var popupColors:Commons.Color.popups
   readonly property var fonts:Style.font
   readonly property var layoutOptions:({titles:config.floatingPreviewTitles==="shown",frame:config.floatingPreviewFrame==="shown",
-    sizing:config.floatingPreviewSizing || "free",scale:Number(config.floatingPreviewScale || "100"),edges:config.floatingPlacement!=="free",page:page})
+    sizing:config.floatingPreviewSizing || "free",scale:Number(config.floatingPreviewScale || "100"),edges:config.floatingPlacement!=="free",overlap:allowOverlap,page:page})
   readonly property var geometryGroups:Geometry.geometryGroups(collection.entries,observedSizes)
   readonly property var preliminary:Geometry.layout(geometryGroups,savedPositions,drafts,area,layoutOptions)
   readonly property bool overflow:preliminary.pages>1
@@ -246,6 +272,7 @@ Item {
       }
       var candidate=shortcutCardAt(x,y)
       if(!candidate || (!candidate.shortcutMoveReady() && !(config.floatingPreviewInteraction==="on" && candidate.interactionReady(true)))) return false
+      candidate.raiseRequested()
       activationShortcut={serial:serial,key:candidate.key,tile:candidate.expandedTile,identity:candidate.shortcutIdentity(),
         revision:candidate.interactionGeometryRevision,rect:JSON.stringify(candidate.nativeImageRect()),
         dragging:false,x:x,y:y,left:candidate.x,top:candidate.y}
@@ -537,6 +564,11 @@ Item {
       if(Geometry.contains({x:strip.x,y:strip.y,width:strip.width,height:strip.height},px,py)) return
       previews.closeExpansion()
     }
+    function onPreviewContentPressed(monitorName,recordId) {
+      if(!previews.allowOverlap || monitorName!==previews.screenName) return
+      var group=previews.previewGroups.find(function(g) {return g.windows.some(function(w) {return w.id===recordId})})
+      if(group) previews.raiseGroup(group.key)
+    }
     function onSnapshotChanged() {previews.scheduleLayout()}
     function onPreviewInteractionRequestChanged() {previews.scheduleLayout()}
     function onPreviewInteractionPendingRequestChanged() {previews.scheduleLayout()}
@@ -563,6 +595,7 @@ Item {
     area:previews.layoutArea
     snapEdges:previews.config.floatingPlacement!=="free"
     physicsEnabled:previews.config.dragMotion!=="direct"
+    allowOverlap:previews.allowOverlap
     animations:previews.animations;animationSpeed:previews.animationSpeed
     onMoved:function(key,x,y) {var card=previews.cardForKey(key);if(card && !card.retiring) {card.x=x;card.y=y}}
     onActivityChanged:function(key,held,moving) {
@@ -582,6 +615,10 @@ Item {
     delegate:StashPreviewCard {
       id:card
       required property string groupKey
+      // Fractional ranks stay below the expanded grid, navigation and folded icons.
+      z:previews.allowOverlap ? (interactionRequested ? 3 : retiring ? 0 : 1-previews.stacking.indexOf(groupKey)/(previews.stacking.length+1))
+        : held || resizing ? 20 : hovered ? 10 : 0
+      onRaiseRequested:previews.raiseGroup(groupKey)
       required retiring
       readonly property var target:previews.layout.cards[key] || null
       property bool registered:false
@@ -698,6 +735,7 @@ Item {
         maximumHeight:previews.area.height
         interactionClipRect:({x:strip.x,y:strip.y,width:strip.width,height:strip.height,offset:strip.contentY})
         keyboardSelected:!!(previews.keyboardSelection && previews.expandedRecords[previews.selectedIndex] && previews.expandedRecords[previews.selectedIndex].id===modelData.id)
+        onRaiseRequested:previews.raiseGroup(previews.expandedKey)
         onInputChanged:previews.scheduleRegions()
         onSourceAspectObserved:function(recordId,width,height) {previews.observeExpandedSource(recordId,width,height)}
         onGeometryReleased:sourceGeometryDelay.restart()
@@ -712,6 +750,7 @@ Item {
     id:navigation
     x:previews.area.x+previews.area.width-width-8;y:previews.area.y+previews.area.height-height-2
     width:112;height:28
+    z:35
     visible:previews.active && previews.captureAllowed && previews.layout.pages>1
     enabled:!previews.blocked
     StashActionButton {

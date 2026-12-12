@@ -154,6 +154,7 @@ to restore the original ratio. Locked placement or preset sizing disables resizi
 | `floatingPreviewResizeRate` | `realtime` | `realtime`: Responsive; `balanced`: fewer app updates; `release`: reflow on release |
 | `floatingPreviewTitles` / `floatingPreviewFrame` | `hidden` | `hidden`, `shown`; title/close strip and background/border |
 | `floatingPreviewLock` | `unlocked` | `unlocked`, `locked`; movement and resizing |
+| `floatingPreviewOverlap` | `prevent` | Choose **Allow** under **Placement → Preview overlap** to drag previews over one another. Click an exposed part to bring that preview to the front. |
 
 Responsive/Balanced reshape drags temporarily update snapshots live, then resume
 the saved policy. Minimize over a preview to fold it into an icon. Clicking the

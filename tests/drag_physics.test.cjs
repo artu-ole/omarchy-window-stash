@@ -182,3 +182,19 @@ console.log('Physics: frozen resting items apply deferred placement settings onl
  assert.equal(p.active(w),false);assert.equal(w.bodies.dense0.collisions,0,'Impossible density should use bounded fallback rather than an expensive contact loop')
 }
 console.log('Physics: high-speed coasting never tunnels at any refresh rate, and impossible density uses bounded fallback')
+
+for(const physics of [false,true]) for(const edges of [false,true]){
+  const w=p.create({area,snapEdges:edges,physicsEnabled:physics,allowOverlap:true})
+  const x=edges ? 8 : 300
+  add(w,'back',x,250);add(w,'front',x,450)
+  p.press(w,'front',0);p.drag(w,'front',x,250,.1);p.release(w,'front',.4)
+  run(w);assert.equal(p.active(w),false)
+  for(const key of ['back','front']){
+    assert.equal(w.bodies[key].x,x);assert.equal(w.bodies[key].y,250)
+    assert.equal(w.bodies[key].collisions,0)
+  }
+  p.configure(w,area,edges,physics,'full',false)
+  const back=w.bodies.back,available=p.destination(w,w.bodies.front,back.x,back.y,'')
+  assert.ok(available.x!==back.x || available.y!==back.y)
+}
+console.log('Overlapping previews settle together and switching off overlap reserves free positions')

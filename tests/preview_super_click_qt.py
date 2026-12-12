@@ -65,6 +65,7 @@ ShellRoot {
     property var cursors:[]
     function previewResizeCursor(serial,corner) {cursors=cursors.concat([{serial:serial,corner:corner}]);return true}
     property string restored:""
+    signal previewContentPressed(string monitorName,string recordId)
     signal pointerClicked(real x,real y,int button)
     signal snapshotChanged()
     function groupClosing(group) {return false}
@@ -375,6 +376,23 @@ ShellRoot {
           check(!cover.resizing && !previews.resizeShortcut && previews.layout.page===1,"Switching the visible page did not immediately cancel its gesture")
           previews.page=0
           check(!previews.handleResizeShortcut(id,"drag-release",x+60,y+40),"Returning to a page revived a stale gesture")
+          previews.area={x:0,y:26,width:1280,height:774}
+          setting("floatingPreviewInteraction","always")
+          setting("floatingPreviewOverlap","allow")
+          previews.groups=[{key:"test:first",windows:[root.first]},{key:"test:second",windows:[root.second]}]
+          previews.savedPositions={"preview:test:first":[130,160,280],"preview:test:second":[210,160,280]}
+        } else if(root.phase===21) {
+          var a=previews.cardForKey("preview:test:first"),b=previews.cardForKey("preview:test:second")
+          check(a && b && Math.abs(a.x-130)<=1 && Math.abs(b.x-210)<=1,"Overlap coordinates: "+JSON.stringify(previews.details().cards.map(c=>[c.key,c.x,c.y])))
+          var hit=a.nativeImageRect(),x=hit.x+220,y=hit.y+80
+          check(previews.shortcutFrontAt(x,y)===a,"Newer group should cover the shared pixels")
+          fake.previewContentPressed(previews.screenName,"second")
+          var scene=previews.dropScene().filter(e=>e.eligible)
+          check(b.z>a.z && previews.shortcutFrontAt(x,y)===b && scene[scene.length-1].id==="second","Native and visual stacking diverged on click")
+          fake.previewContentPressed("another-monitor","first")
+          check(b.z>a.z,"A click on a different monitor raised this monitor's copy")
+          a.raiseRequested()
+          check(a.z>b.z && previews.shortcutFrontAt(x,y)===a,"Passive press did not restore the frontmost card")
           console.log("PREVIEW_SUPER_CLICK_QT_PASS");Qt.quit()
         }
         root.phase++
