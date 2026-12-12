@@ -355,6 +355,26 @@ ShellRoot {
             check(JSON.stringify(target.excludeRects)===JSON.stringify([target.rect]),"Gravity registered a stale clickable position");return
           }
           check(target.eligible && JSON.stringify(target.excludeRects)!==JSON.stringify([target.rect]),"Gravity left a settled image blocked")
+          setting("floatingPlacement","free")
+          setting("floatingPreviewSizing","free")
+          setting("animations","off")
+        } else if(root.phase===19) {
+          var cover=one(),r=cover.nativeImageRect(),x=r.x+r.width*.75,y=r.y+r.height*.7,id=++serial
+          check(previews.handleResizeShortcut(id,"press",x,y) && previews.handleResizeShortcut(id,"move",x+44,y+19),"Could not start the pending resize")
+          fake.previewRightResizeReady=false
+          check(!cover.resizing && !previews.resizeShortcut,"Capability change failed to immediately cancel the resize")
+          fake.previewRightResizeReady=true
+          check(!previews.handleResizeShortcut(id,"drag-release",x+60,y+40),"A stale release applied after capabilities returned")
+          previews.area={x:0,y:26,width:310,height:210}
+          previews.groups=[{key:"window:first",windows:[root.first]},{key:"window:second",windows:[root.second]}]
+        } else if(root.phase===20) {
+          var cover=previews.cardList().find(c=>c.visible),r=cover.nativeImageRect(),x=r.x+r.width*.75,y=r.y+r.height*.7,id=++serial
+          check(previews.layout.pages===2 && previews.layout.page===0,"Failed to prepare two pages")
+          check(previews.handleResizeShortcut(id,"press",x,y) && previews.handleResizeShortcut(id,"move",x-40,y-19),"Could not resize on the original page")
+          previews.page=1
+          check(!cover.resizing && !previews.resizeShortcut && previews.layout.page===1,"Switching the visible page did not immediately cancel its gesture")
+          previews.page=0
+          check(!previews.handleResizeShortcut(id,"drag-release",x+60,y+40),"Returning to a page revived a stale gesture")
           console.log("PREVIEW_SUPER_CLICK_QT_PASS");Qt.quit()
         }
         root.phase++

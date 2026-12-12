@@ -28,6 +28,7 @@ Item {
   property bool blocked:false
   property bool captureAllowed:true
   property var drafts:({})
+  property var pendingDrafts:({})
   property var observedSizes:({})
   property var pendingSizes:({})
   property var expandedObservedSizes:({})
@@ -40,6 +41,7 @@ Item {
   property int interactionAttempts:0
   property var activationShortcut:null
   property var resizeShortcut:null
+  property bool invalidatingShortcut:false
   readonly property bool interacting:typeof stash.endPreviewInteraction==="function" && (!!stash.previewInteractionRequest || !!stash.previewInteractionPendingRequest || !!stash.alwaysPreviewActiveId)
   property int regionRevision:0
   property var inputRegions:[]
@@ -67,7 +69,10 @@ Item {
   readonly property string shortcutViewStamp:JSON.stringify([active,captureAllowed,blocked,layout.page,expandedKey,
     config.presentation,config.scope,config.grouping,config.floatingPreviewInteraction,config.floatingPreviewSizing,
     config.floatingPreviewLock,stash.lifecycleReady,stash.bridgeReloadBusy,stash.previewCornerResizeReady,stash.previewRightResizeReady,screenName,monitor ? [monitor.x,monitor.y] : null])
-  onShortcutViewStampChanged: {cancelBodyShortcut();finishResizeShortcut()}
+  onShortcutViewStampChanged: {
+    invalidatingShortcut=true
+    try {cancelBodyShortcut();finishResizeShortcut()} finally {invalidatingShortcut=false}
+  }
   signal inputChanged()
   width:coordinateRoot.width;height:coordinateRoot.height
   visible:present && captureAllowed
@@ -363,15 +368,23 @@ Item {
     if(expandedChanged) expandedObservedSizes=expandedNext
     if(JSON.stringify(expandedPending)!==JSON.stringify(expandedPendingSizes)) expandedPendingSizes=expandedPending
   }
+  function applyDrafts() {
+    if(!Object.keys(pendingDrafts).length) return
+    var next=Object.assign({},drafts,pendingDrafts)
+    pendingDrafts={}
+    drafts=next
+  }
   function save(card) {
     if(!card || card.retiring || !active || !captureAllowed || !monitor) return
-    var prior=drafts[card.key] || savedPositions[card.key],savedWidth=config.floatingPreviewSizing==="preset" ? prior && prior.length>=3 ? prior[2] : 280 : card.width
+    var prior=pendingDrafts[card.key] || drafts[card.key] || savedPositions[card.key],savedWidth=config.floatingPreviewSizing==="preset" ? prior && prior.length>=3 ? prior[2] : 280 : card.width
     var point=[Math.round(card.x),Math.round(card.y),Math.round(savedWidth)]
     if(card.aspectOverride>0) point.push(card.aspectOverride)
     if(prior && JSON.stringify(prior)===JSON.stringify(point)) return
-    var next=Object.assign({},drafts)
-    next[card.key]=point
-    drafts=next
+    pendingDrafts[card.key]=point
+    // A view change can end a resize while Qt is evaluating the layout page.
+    // Save the final position now and update that layout after the binding returns.
+    if(invalidatingShortcut) Qt.callLater(previews.applyDrafts)
+    else applyDrafts()
     stash.recordPreviewPosition(monitor,card.key,point[0],point[1],point[2],point.length>3 ? point[3] : 0)
   }
   function requestShape(card,aspect,axis,settle) {
