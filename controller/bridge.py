@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
 """Inspect or explicitly replace only Window Stash's optional native bridge."""
 import argparse
-import hashlib
 import json
 import os
 from pathlib import Path
@@ -14,6 +13,7 @@ import time
 
 sys.dont_write_bytecode = True
 from bridge_runtime import BUSY, bridge_gate
+from bridge_cache import artifact_metadata, cache_root, verify_artifact
 from preview import API, PreviewBridge, ROOT
 from stash import Hyprland, lua
 
@@ -87,7 +87,7 @@ class BridgeManager:
         self.expected = PreviewBridge(self.hypr).version
         self.emit = emit or (lambda value: None)
         self.cancelled = cancelled or (lambda: False)
-        self.cache = Path(os.environ.get('XDG_CACHE_HOME', Path.home()/'.cache'))/'omarchy/window-stash/preview-bridge'
+        self.cache = cache_root()
 
     def report(self, value):
         try:
@@ -170,12 +170,9 @@ class BridgeManager:
         expected = self.cache/commit/(self.expected+'-'+fingerprint)/'window-stash-preview.so'
         if (value.get('version') != self.expected or value.get('hyprlandHash') != commit
                 or value.get('protocol') != 1 or not re.fullmatch(FINGERPRINT, fingerprint)
-                or path != expected.absolute() or path.is_symlink() or not path.is_file()
-                or path.resolve() != path.absolute() or any(c.isspace() for c in str(path))):
+                or path != expected.absolute() or any(c.isspace() for c in str(path))):
             raise RuntimeError('Preview support build returned an unverified binary')
-        metadata = json.loads(path.with_suffix('.so.json').read_text())
-        if metadata != dict(value, sha256=hashlib.sha256(path.read_bytes()).hexdigest()):
-            raise RuntimeError('Preview support build failed its integrity check')
+        verify_artifact(self.cache, value)
         return value
 
     def loaded_path(self, value, commit):
@@ -273,6 +270,7 @@ class BridgeManager:
                     self.checkpoint()
                     if self.commit() != commit or self.loaded_path(self.native(), commit) != old_path:
                         raise RuntimeError('The running compositor or preview bridge changed during reload')
+                    verify_artifact(self.cache, built)
                     try:
                         self.hypr.call('plugin', 'unload', str(old_path))
                     except (RuntimeError, subprocess.SubprocessError):
@@ -287,6 +285,7 @@ class BridgeManager:
                 # Once unloaded, complete the verified load even if cancellation
                 # arrives. Never leave replacement half-finished on shell exit.
                 self.report(dict(ok=True, state='loading'))
+                verify_artifact(self.cache, built)
                 self.hypr.call('plugin', 'load', built['path'])
                 self.verify(built)
             except BaseException as error:
@@ -296,6 +295,8 @@ class BridgeManager:
                     elif unloaded and rollback and not self.native()['available']:
                         # Immutable artifacts can be restored without guessing
                         # at overwritten legacy binaries.
+                        if self.rollback_path(rollback, original, commit) is None:
+                            raise RuntimeError('The original bridge is no longer available for recovery')
                         self.hypr.call('plugin', 'load', str(rollback))
                 except (OSError, RuntimeError, subprocess.SubprocessError) as recovery:
                     raise RuntimeError(str(error)+'; preview support recovery failed: '+str(recovery)) from error
@@ -303,13 +304,11 @@ class BridgeManager:
             return dict(ok=True, state='ready', expectedVersion=self.expected, loadedVersion=self.expected,
                         previousVersion=initial['loadedVersion'], hyprlandHash=commit, error='')
 
-    @staticmethod
-    def rollback_path(path, original, commit):
+    def rollback_path(self, path, original, commit):
         try:
-            metadata = json.loads(path.with_suffix('.so.json').read_text())
-            if (path.is_symlink() or metadata.get('version') != original['version']
+            metadata = artifact_metadata(self.cache, path)
+            if (metadata.get('version') != original['version']
                     or metadata.get('hyprlandHash') != commit or metadata.get('path') != str(path)
-                    or metadata.get('sha256') != hashlib.sha256(path.read_bytes()).hexdigest()
                     or (original.get('fingerprint') and metadata.get('fingerprint') != original['fingerprint'])):
                 return None
             return path

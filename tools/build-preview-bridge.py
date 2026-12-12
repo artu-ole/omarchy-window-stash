@@ -14,6 +14,9 @@ import tempfile
 
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.dont_write_bytecode = True
+sys.path.insert(0, str(ROOT/'controller'))
+from bridge_cache import artifact_metadata, check_directory, check_file
 
 
 def main():
@@ -54,18 +57,19 @@ def main():
               args.cache_dir.expanduser().absolute()/hypr_hash/(version+'-'+fingerprint)/'window-stash-preview.so')
     metadata = output.with_suffix(output.suffix + '.json')
     result = dict(path=str(output), hyprlandHash=hypr_hash, version=version, protocol=1, fingerprint=fingerprint)
-    output.parent.mkdir(parents=True, exist_ok=True)
+    root = args.cache_dir.expanduser().absolute() if args.cache_dir else output.parent
+    check_directory(root, output.parent, create=True)
     # Concurrent render/input helpers can request the same first-use build. Keep
     # the artifact and its metadata one transaction, without replacing an existing
     # automatic-cache pathname that the loader may still have mapped.
-    with (output.parent/'.build.lock').open('a') as lock:
+    lock_path = output.parent/'.build.lock'
+    check_file(lock_path, optional=True)
+    descriptor = os.open(lock_path, os.O_CREAT | os.O_WRONLY | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600)
+    with os.fdopen(descriptor, 'a') as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         if output.is_file() and not output.is_symlink() and metadata.is_file() and not metadata.is_symlink():
             try:
-                previous = json.loads(metadata.read_text())
-                binary = output.read_bytes()
-                digest = hashlib.sha256(binary).hexdigest()
-                if previous == dict(result, sha256=digest) and binary[:4] == b'\x7fELF':
+                if artifact_metadata(root, output) == result:
                     print(json.dumps(result))
                     return
             except (ValueError, OSError):
@@ -77,9 +81,11 @@ def main():
             compile_options = [*options, '-DSTASH_BRIDGE_FINGERPRINT=' + json.dumps(fingerprint)]
             subprocess.run([*compiler, *compile_options, str(source), '-o', str(temporary)], check=True, stdout=sys.stderr)
             result_metadata = dict(result, sha256=hashlib.sha256(temporary.read_bytes()).hexdigest())
+            temporary.chmod(0o700)
             temporary.replace(output)
             private_metadata = Path(directory) / 'metadata.json'
             private_metadata.write_text(json.dumps(result_metadata) + '\n')
+            private_metadata.chmod(0o600)
             private_metadata.replace(metadata)
     print(json.dumps(result))
 

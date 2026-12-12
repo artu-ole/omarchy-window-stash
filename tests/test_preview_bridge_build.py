@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import shlex
+import stat
 import subprocess
 import tempfile
 import unittest
@@ -95,6 +96,82 @@ class PreviewBridgeBuildTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, 'immutable.*damaged'):
             self.build(cached=True)
         self.assertEqual(artifact.read_bytes(), b'damaged')
+        self.assertEqual(len(self.compiles), 1)
+
+    def test_new_cache_is_private_under_permissive_umask(self):
+        previous = os.umask(0)
+        try:
+            path = Path(self.build(cached=True)['path'])
+        finally:
+            os.umask(previous)
+        for directory in (self.root/'immutable', path.parent.parent, path.parent):
+            self.assertEqual(stat.S_IMODE(directory.stat().st_mode), 0o700, directory)
+        for file in (path, path.with_suffix('.so.json'), path.parent/'.build.lock'):
+            self.assertEqual(file.stat().st_mode & 0o077, 0, file)
+        self.assertEqual(len(self.compiles), 1)
+
+    def test_safe_existing_cache_modes_allow_reuse(self):
+        result = self.build(cached=True)
+        path = Path(result['path'])
+        for directory in (self.root/'immutable', path.parent.parent, path.parent):
+            directory.chmod(0o755)
+        path.chmod(0o755)
+        path.with_suffix('.so.json').chmod(0o644)
+        (path.parent/'.build.lock').chmod(0o644)
+        self.assertEqual(self.build(cached=True), result)
+        self.assertEqual(len(self.compiles), 1)
+
+    def test_existing_cache_rejects_an_unsafe_component_without_chmod_or_rebuild(self):
+        result = self.build(cached=True)
+        path = Path(result['path'])
+        for entry in (self.root, self.root/'immutable', path.parent.parent, path.parent,
+                      path, path.with_suffix('.so.json'), path.parent/'.build.lock'):
+            original = stat.S_IMODE(entry.stat().st_mode)
+            for write_bit in (stat.S_IWGRP, stat.S_IWOTH):
+                with self.subTest(path=entry, bit=write_bit):
+                    try:
+                        entry.chmod(original | write_bit)
+                        with self.assertRaises(RuntimeError):
+                            self.build(cached=True)
+                        self.assertEqual(stat.S_IMODE(entry.stat().st_mode), original | write_bit)
+                    finally:
+                        entry.chmod(original)
+        self.assertEqual(len(self.compiles), 1)
+
+    def test_builder_refuses_symlinked_directory_and_lock(self):
+        result = self.build(cached=True)
+        path = Path(result['path'])
+        for entry in (path.parent/'.build.lock', path.parent):
+            saved = entry.with_name(entry.name+'.saved')
+            entry.rename(saved)
+            try:
+                entry.symlink_to(saved)
+                with self.subTest(entry=entry), self.assertRaises(RuntimeError):
+                    self.build(cached=True)
+                self.assertTrue(entry.is_symlink())
+            finally:
+                entry.unlink()
+                saved.rename(entry)
+        self.assertEqual(len(self.compiles), 1)
+
+    def test_owner_checks_include_directories_binary_metadata_and_lock(self):
+        path = Path(self.build(cached=True)['path'])
+        lstat = Path.lstat
+        # Use the actual file modes and types. Only the owner differs; testing
+        # the same condition with chown would require privileged test setup.
+        for entry in (self.root, self.root/'immutable', path.parent, path,
+                      path.with_suffix('.so.json'), path.parent/'.build.lock'):
+            def foreign_owner(candidate):
+                result = lstat(candidate)
+                if candidate == entry:
+                    fields = list(result)
+                    fields[stat.ST_UID] = os.geteuid()+1
+                    return os.stat_result(fields)
+                return result
+
+            with self.subTest(path=entry), patch.object(Path, 'lstat', foreign_owner), \
+                    self.assertRaises(RuntimeError):
+                self.build(cached=True)
         self.assertEqual(len(self.compiles), 1)
 
     def test_cache_symlink_is_never_replaced(self):

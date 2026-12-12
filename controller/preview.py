@@ -15,6 +15,7 @@ import uuid
 sys.dont_write_bytecode = True
 from stash import Hyprland, PREFIX, SPECIAL, Stash, lua
 from bridge_runtime import BUSY, bridge_gate
+from bridge_cache import cache_root, verify_artifact
 
 ROOT = Path(__file__).resolve().parents[1]
 API = 'hl.plugin.window_stash_preview'
@@ -118,8 +119,7 @@ class PreviewBridge:
             commit = version.get('commit', '')
             if not isinstance(commit, str) or not re.fullmatch(r'[0-9a-f]{40}', commit):
                 raise RuntimeError('Cannot identify the running Hyprland build for preview compatibility')
-            cache = Path(os.environ.get('XDG_CACHE_HOME', Path.home()/'.cache'))
-            directory = cache/'omarchy/window-stash/preview-bridge'
+            directory = cache_root()
             self.progress(dict(state='building', ids=[]))
             process = subprocess.run([sys.executable, str(ROOT/'tools/build-preview-bridge.py'),
                                       '--cache-dir', str(directory), '--expected-hash', commit],
@@ -137,6 +137,7 @@ class PreviewBridge:
             if self.cancelled():
                 raise PreviewStopped()
             self.progress(dict(state='loading', ids=[]))
+            verify_artifact(directory, metadata)
             self.hypr.call('plugin', 'load', str(output))
             self.binary_path = output
             # Loading schedules a compositor configuration refresh. The Lua

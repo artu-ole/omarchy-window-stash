@@ -1,5 +1,6 @@
 """The optional native bridge can lease only validated, visible Live sources."""
 import copy
+import hashlib
 import io
 import json
 import os
@@ -22,8 +23,16 @@ VERSION = (Path(__file__).resolve().parents[1]/'native/version.txt').read_text()
 FINGERPRINT = 'f'*64
 
 
-def built_path(arguments, commit):
-    return str(Path(arguments[arguments.index('--cache-dir')+1])/commit/(VERSION+'-'+FINGERPRINT)/'window-stash-preview.so')
+def fake_build(arguments, **_kwargs):
+    commit = arguments[arguments.index('--expected-hash')+1]
+    directory = Path(arguments[arguments.index('--cache-dir')+1])
+    path = directory/commit/(VERSION+'-'+FINGERPRINT)/'window-stash-preview.so'
+    path.parent.mkdir(parents=True, exist_ok=True)
+    binary = b'\x7fELFfixture'
+    path.write_bytes(binary)
+    value = dict(path=str(path), hyprlandHash=commit, protocol=1, version=VERSION, fingerprint=FINGERPRINT)
+    path.with_suffix('.so.json').write_text(json.dumps(dict(value, sha256=hashlib.sha256(binary).hexdigest())))
+    return subprocess.CompletedProcess(arguments, 0, json.dumps(value), '')
 
 
 def record(ident=IDENT, address='0x123'):
@@ -388,13 +397,9 @@ class PreviewCompatibilityTests(unittest.TestCase):
                 return dict(commit=commit)
             def call(self, *arguments):
                 events.append(arguments)
-        def build(arguments, **_kwargs):
-            path = built_path(arguments, commit)
-            self.assertEqual(arguments[arguments.index('--expected-hash')+1], commit)
-            return subprocess.CompletedProcess(arguments, 0, json.dumps(dict(path=path, hyprlandHash=commit, protocol=1, version=VERSION, fingerprint=FINGERPRINT)), '')
         progress = []
         with patch.dict(os.environ, {'XDG_CACHE_HOME': str(Path(self.temporary.name)/'cache')}), \
-                patch('preview.subprocess.run', side_effect=build), patch('preview.time.sleep'):
+                patch('preview.subprocess.run', side_effect=fake_build), patch('preview.time.sleep'):
             bridge = PreviewBridge(Installing(), progress.append)
             bridge.ensure()
         self.assertTrue(bridge.ready)
@@ -424,12 +429,25 @@ class PreviewCompatibilityTests(unittest.TestCase):
             def call(self, *_arguments): self.fail('A dismissed preview must not load native code')
         ipc = Installing()
         ipc.fail = self.fail
-        def build(arguments, **_kwargs):
-            path = built_path(arguments, 'c'*40)
-            return subprocess.CompletedProcess(arguments, 0, json.dumps(dict(path=path, hyprlandHash='c'*40, protocol=1, version=VERSION, fingerprint=FINGERPRINT)), '')
         with patch.dict(os.environ, {'XDG_CACHE_HOME': str(Path(self.temporary.name)/'cache')}), \
-                patch('preview.subprocess.run', side_effect=build), self.assertRaises(PreviewStopped):
+                patch('preview.subprocess.run', side_effect=fake_build), self.assertRaises(PreviewStopped):
             PreviewBridge(ipc, cancelled=unittest.mock.Mock(side_effect=[False, True])).ensure()
+
+    def test_initial_load_rejects_writable_metadata_even_with_valid_build_report(self):
+        ipc = unittest.mock.Mock()
+        ipc.eval.side_effect = RuntimeError('missing')
+        ipc.read.return_value = dict(commit='c'*40)
+
+        def untrusted_build(arguments, **kwargs):
+            result = fake_build(arguments, **kwargs)
+            path = Path(json.loads(result.stdout)['path'])
+            path.with_suffix('.so.json').chmod(0o664)
+            return result
+
+        with patch.dict(os.environ, XDG_CACHE_HOME=str(Path(self.temporary.name)/'cache')), \
+                patch('preview.subprocess.run', side_effect=untrusted_build), self.assertRaises(RuntimeError):
+            PreviewBridge(ipc).ensure()
+        ipc.call.assert_not_called()
 
     def test_compositor_reload_reacquires_same_owner_without_reopening_preview(self):
         class Reloading:
@@ -453,11 +471,8 @@ class PreviewCompatibilityTests(unittest.TestCase):
         records = [dict(id=IDENT, address='0x123', pid=42, stable_id='18000001', tag='window-stash-'+IDENT)]
         bridge.update('d'*32, records)
         ipc.available = False
-        def build(arguments, **_kwargs):
-            path = built_path(arguments, 'c'*40)
-            return subprocess.CompletedProcess(arguments, 0, json.dumps(dict(path=path, hyprlandHash='c'*40, protocol=1, version=VERSION, fingerprint=FINGERPRINT)), '')
         with patch.dict(os.environ, {'XDG_CACHE_HOME': str(Path(self.temporary.name)/'cache')}), \
-                patch('preview.subprocess.run', side_effect=build) as compile_bridge:
+                patch('preview.subprocess.run', side_effect=fake_build) as compile_bridge:
             bridge.update('d'*32, records)
         self.assertEqual(len(ipc.loads), 1)
         self.assertEqual(ipc.loads[0][:2], ('plugin', 'load'))

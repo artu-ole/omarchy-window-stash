@@ -250,6 +250,38 @@ class BridgeUpgradeTests(unittest.TestCase):
         self.assertEqual(self.hypr.value['version'], '1.29.0')
         self.assertFalse(self.hypr.value['reloadPending'])
 
+    def test_reload_rechecks_target_before_loading_and_recovers_trusted_original(self):
+        target = Path(self.artifact(self.manager.expected, FINGERPRINT)['path'])
+
+        def change_permissions(progress):
+            if progress['state'] == 'loading':
+                target.chmod(0o666)
+
+        self.manager.emit = change_permissions
+        with self.assertRaises(RuntimeError):
+            self.manager.reload()
+        loads = [call for call in self.hypr.calls if call[:2] == ('plugin', 'load')]
+        self.assertEqual(loads, [('plugin', 'load', self.old['path'])])
+        self.assertEqual(self.hypr.value['version'], '1.29.0')
+
+    def test_rollback_rechecks_previous_artifact_after_failed_load(self):
+        call = self.hypr.call
+        previous = Path(self.old['path'])
+        self.hypr.fail_load = True
+
+        def change_permissions(*args):
+            if args[:2] == ('plugin', 'load') and args[2] != str(previous):
+                previous.with_suffix('.so.json').chmod(0o664)
+            return call(*args)
+
+        self.hypr.call = change_permissions
+        with self.assertRaises(RuntimeError):
+            self.manager.reload()
+        loads = [args[2] for args in self.hypr.calls if args[:2] == ('plugin', 'load')]
+        self.assertEqual(len(loads), 1)
+        self.assertNotIn(str(previous), loads)
+        self.assertFalse(self.hypr.value['available'])
+
     def test_overwritten_legacy_binary_is_never_used_as_rollback(self):
         self.hypr.fail_load = True
         Path(self.old['path']).write_bytes(b'\x7fELFunrelated-new-binary')
