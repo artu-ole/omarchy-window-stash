@@ -98,6 +98,9 @@ auto g_pSessionLockManager=std::make_unique<Lock>();
 struct Signal {int calls=0;void emit(){++calls;}};
 struct CSeatManager {struct {WP<CWLSurfaceResource> dndPointerFocus;} m_state;struct {Signal dndPointerFocusChange;} m_events;};
 auto g_pSeatManager=std::make_unique<CSeatManager>();
+using wl_fixed_t = int32_t;
+wl_fixed_t wl_fixed_from_double(double value) {return std::lround(value*256);}
+struct CWlDataDevice {void* owner=reinterpret_cast<void*>(1);void* client() const{return owner;}};
 struct CWLDataDeviceResource {void* owner=reinterpret_cast<void*>(1);void* client() const{return owner;}};
 struct IDataOffer {};
 struct Event {std::string name,payload;};
@@ -116,7 +119,7 @@ Vector2D received;
 SP<CWLSurfaceResource> entered;
 void focusOriginal(CSeatManager* seat,SP<CWLSurfaceResource> surface,const Vector2D& local){++focusCount;if(surface){seat->m_state.dndPointerFocus=surface;PROTO::data->focusedDevice=true;}received=local;}
 void enterOriginal(CWLDataDeviceResource*,uint32_t,SP<CWLSurfaceResource> surface,const Vector2D& local,SP<IDataOffer>){++enterCount;entered=surface;received=local;}
-void motionOriginal(CWLDataDeviceResource*,uint32_t,const Vector2D& local){++motionCount;received=local;}
+void motionOriginal(CWlDataDevice*,uint32_t,wl_fixed_t x,wl_fixed_t y){++motionCount;received={x/256.0,y/256.0};}
 void dropOriginal(CWLDataDeviceResource*){++dropCount;}
 CWLDataDeviceResource* currentDevice;
 void finishOriginal(CWLDataDeviceProtocol* protocol){++finishCount;dropOriginal(currentDevice);assert(protocol->focusedDevice);++postDropAccesses;}
@@ -164,11 +167,13 @@ int main(){
  // A genuine data offer remains owned by the compositor. Only private target
  // surface/coordinates change; normal destinations retain their original path.
  auto publicSurface=std::make_shared<CWLSurfaceResource>();publicSurface->owner=reinterpret_cast<void*>(2);
- CWLDataDeviceResource device;currentDevice=&device;auto offer=std::make_shared<IDataOffer>();PROTO::data->active=true;
+ CWlDataDevice wireDevice;CWLDataDeviceResource device;currentDevice=&device;auto offer=std::make_shared<IDataOffer>();PROTO::data->active=true;
  dragPointerFocus(g_pSeatManager.get(),preview,{280,144});
  assert(dragDestination && g_pSeatManager->m_state.dndPointerFocus.lock()==window->surface->root);expectPoint(700,360);
  dragEnter(&device,1,window->surface->root,{500,300},offer);assert(enterCount==1);expectPoint(700,360);
- dragMotion(&device,1,{-999,-999});assert(motionCount==1);expectPoint(700,360);
+ dragMotion(&wireDevice,1,-999,-999);assert(motionCount==1);expectPoint(700,360);
+ CWlDataDevice otherClient;otherClient.owner=reinterpret_cast<void*>(2);
+ dragMotion(&otherClient,1,wl_fixed_from_double(1.5),wl_fixed_from_double(3.75));expectPoint(1.5,3.75);
  assert(consumeDragActivation(window,false) && !consumeDragActivation(window,true));
  dragFinish(PROTO::data.get());assert(dropCount==1 && dragFeedback && dragDropRevision==1 && postDropAccesses==1);
  PROTO::data->active=false;dragObserved=true;synchronizeDrag();
@@ -176,7 +181,7 @@ int main(){
  dragFeedback->expires=Clock::now()-std::chrono::seconds(1);synchronizeDrag();assert(!dragFeedback && !consumeDragActivation(window,false));
  PROTO::data->active=true;dragPointerFocus(g_pSeatManager.get(),preview,{0,0});
  dragPointerFocus(g_pSeatManager.get(),publicSurface,{23,31});assert(!dragDestination && g_pSeatManager->m_state.dndPointerFocus.lock()==publicSurface);
- dragMotion(&device,1,{23,31});expectPoint(23,31);dragFinish(PROTO::data.get());assert(dropCount==2 && dragDropRevision==1 && PROTO::data->aborts==0 && postDropAccesses==2);
+ dragMotion(&wireDevice,1,wl_fixed_from_double(23.25),wl_fixed_from_double(31.5));expectPoint(23.25,31.5);dragFinish(PROTO::data.get());assert(dropCount==2 && dragDropRevision==1 && PROTO::data->aborts==0 && postDropAccesses==2);
  // Source-local subsurface coordinates are resolved through the real tree.
  window->surface->root->child=std::make_shared<CWLSurfaceResource>();window->surface->root->offset={15,20};
  dragPointerFocus(g_pSeatManager.get(),preview,{0,0});expectPoint(685,340);

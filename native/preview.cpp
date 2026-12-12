@@ -1811,19 +1811,21 @@ void dragEnter(CWLDataDeviceResource* device, uint32_t serial, SP<CWLSurfaceReso
     reinterpret_cast<Original>(dragEnterHook->m_original)(device, serial, surface, local, offer);
 }
 
-void dragMotion(CWLDataDeviceResource* device, uint32_t time, const Vector2D& local) {
-    using Original = void (*)(CWLDataDeviceResource*, uint32_t, const Vector2D&);
+// Optimized Hyprland builds can inline CWLDataDeviceResource::sendMotion.
+// Translate coordinates at the Wayland sender shared by both dispatch paths.
+void dragMotion(CWlDataDevice* device, uint32_t time, wl_fixed_t x, wl_fixed_t y) {
+    using Original = decltype(&dragMotion);
     if (protocolDragActive() && dragDestination) {
         const auto surface = g_pSeatManager->m_state.dndPointerFocus.lock();
         if (surface && dragDestination->surface.lock() == surface && device->client() == surface->client()) {
             const auto hit = dragHitAt(g_pInputManager->getMouseCoordsInternal());
-            if (!hit.destination || hit.destination->identity.id != dragDestination->identity.id)
-                return; // Ordinary hit-testing will select the next real destination.
-            reinterpret_cast<Original>(dragMotionHook->m_original)(device, time, hit.local);
-            return;
+            if (!hit.destination || hit.destination->identity.id != dragDestination->identity.id || hit.destination->surface.lock() != surface)
+                return; // Normal hit-testing will select the next real destination.
+            x = wl_fixed_from_double(hit.local.x);
+            y = wl_fixed_from_double(hit.local.y);
         }
     }
-    reinterpret_cast<Original>(dragMotionHook->m_original)(device, time, local);
+    reinterpret_cast<Original>(dragMotionHook->m_original)(device, time, x, y);
 }
 
 void dragFinish(CWLDataDeviceProtocol* protocol) {
@@ -3283,7 +3285,7 @@ void setupDragDrop() {
     try {
         dragFocusHook = optionalHook("setPointerFocus", "CSeatManager::setPointerFocus(", reinterpret_cast<const void*>(&dragPointerFocus));
         dragEnterHook = optionalHook("sendEnter", "CWLDataDeviceResource::sendEnter(", reinterpret_cast<const void*>(&dragEnter));
-        dragMotionHook = optionalHook("sendMotion", "CWLDataDeviceResource::sendMotion(", reinterpret_cast<const void*>(&dragMotion));
+        dragMotionHook = optionalHook("sendMotion", "CWlDataDevice::sendMotion(unsigned int, int, int)", reinterpret_cast<const void*>(&dragMotion));
         dragStartHook = optionalHook("initiateDrag", "CWLDataDeviceProtocol::initiateDrag(", reinterpret_cast<const void*>(&dragStart));
         dragFinishHook = optionalHook("dropDrag", "CWLDataDeviceProtocol::dropDrag()", reinterpret_cast<const void*>(&dragFinish));
         dragDropSupported = true;
