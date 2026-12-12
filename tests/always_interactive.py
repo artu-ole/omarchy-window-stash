@@ -76,6 +76,39 @@ def check_overlap(session, a, b, first_log, second_log):
         wait(lambda: count(back_log, 'scroll') > count_before, 'Uncovered rear preview did not receive scroll')
         assert above(front, back), 'Hovering or scrolling a rear card raised it'
         routed((shared_x, y), front_log)
+    # Deliberately keep publishing the old z order in a separate, higher
+    # priority lease. The real QML worker cannot acknowledge this owner's press.
+    # This deterministically reproduces a fast second click beating its IPC.
+    windows = {w['id']:w for w in preview_records([a, b], h.read('clients'), [a['id'], b['id']])}
+    regions = {t['id']:t for t in shell('status')['previewDrops']['targets'] if t['eligible']}
+    targets = [dict(regions[r['id']], window=windows[r['id']], order=10000+i, stackable=True)
+               for i, r in enumerate((a, b))]
+    bridge, owner = DragBridge(h), uuid.uuid4().hex
+    policy = dict(keyboard=False, fps=30, fullscreen='preview', exitShortcut=None, raiseAck=0)
+    try:
+        bridge.update_targets(owner, targets, policy)
+        first_before, second_before = count(first_log, 'release'), count(second_log, 'release')
+        click(session, exposed_a)
+        click(session, (shared_x, y))
+        wait(lambda: count(first_log, 'release') == first_before+2, 'Fast second press raced preview stacking', timeout=2)
+        assert count(second_log, 'release') == second_before
+        bridge.update_targets(owner, targets, policy)
+        routed((shared_x, y), first_log)
+        # Releasing a held app drag in B's exposed area still belongs to A.
+        first_before = count(first_log, 'release')
+        session.move(shared_x, y)
+        session.pointer.button(True)
+        try:
+            session.move(*exposed_b)
+        finally:
+            session.pointer.button(False)
+        wait(lambda: count(first_log, 'release') == first_before+1, 'Stack promotion interrupted the held drag', timeout=2)
+        assert count(second_log, 'release') == second_before
+        # A later acknowledged snapshot may legitimately place B on top.
+        bridge.update_targets(owner, targets, dict(policy, raiseAck=9007199254740991))
+        routed((shared_x, y), second_log)
+    finally:
+        bridge.release_targets(owner)
     seed(session, b, 540, 160, 280)
     configure('floatingPreviewOverlap', 'prevent')
     print('PASS overlapping app input, persistent click-to-front, independent hover and wheel routing', flush=True)

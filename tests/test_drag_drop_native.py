@@ -144,7 +144,7 @@ int main(){
  auto window=std::make_shared<CWindow>();auto monitor=std::make_shared<Monitor>();
  Identity identity{"exact","window-stash-exact",reinterpret_cast<uintptr_t>(window.get()),window->pid,window->m_stableID,window};
  DragTarget target{identity,monitor,{190,90,420,270},{200,100,400,240},{},1,true};
- dragTargetOwners["owner"]={Clock::now()+std::chrono::seconds(2),{target}};
+ dragTargetOwners["owner"]={Clock::now()+std::chrono::seconds(2),{target},std::nullopt,false,{}};
  std::string scene;
  assert(!alwaysTarget({480,244},scene)); // Manual DND registration grants no input.
  dragTargetOwners["owner"].always.emplace();
@@ -236,7 +236,7 @@ int main(){
  cancelSourceDrag(identity.id);assert(!PROTO::data->active && PROTO::data->aborts==4 && !dragSource);
  // Empty desktop focus clears the private offer and aborts before the
  // protocol's drop stack can dereference its former focusedDevice.
- dragTargetOwners["owner"]={Clock::now()+std::chrono::seconds(2),{target}};PROTO::data->active=true;
+ dragTargetOwners["owner"]={Clock::now()+std::chrono::seconds(2),{target},std::nullopt,false,{}};PROTO::data->active=true;
  dragPointerFocus(g_pSeatManager.get(),preview,{0,0});
  dragPointerFocus(g_pSeatManager.get(),nullptr,{0,0});
  assert(!dragDestination && !dragFeedback && g_pSeatManager->m_state.dndPointerFocus.expired());
@@ -257,7 +257,7 @@ class DragDropNativeTests(unittest.TestCase):
     def test_owned_hit_testing_coordinate_mapping_and_lifecycle(self):
         source=(ROOT/'native/preview.cpp').read_text()
         structures='\n'.join(re.search(r'^struct '+name+r' \{.*?^\};',source,re.M|re.S)[0]
-                             for name in ('InputPolicy','DragTarget','DragTargetLease','DragDestination','DragFeedback','DragHit'))
+                             for name in ('InputPolicy','DragTarget','PreviewRaise','DragTargetLease','DragDestination','DragFeedback','DragHit'))
         state='''
 std::unordered_map<std::string,DragTargetLease> dragTargetOwners;
 std::optional<DragDestination> dragDestination;

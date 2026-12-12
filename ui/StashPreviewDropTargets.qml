@@ -12,7 +12,7 @@ Item {
   property var targets:[]
   readonly property bool wanted:!stash.stopping && !stash.bridgeReloadBusy && stash.lifecycleReady && stash.captureAllowed
     && Interaction.enabled(stash.snapshot.settings) && targets.some(function(target) {return target.eligible===true})
-  readonly property string requestStamp:JSON.stringify(always ? {targets:targets,always:true} : {targets:targets})
+  readonly property string requestStamp:JSON.stringify(always ? {targets:targets,always:true,raiseAck:raiseAck} : {targets:targets})
   readonly property string bridgeStamp:JSON.stringify(stash.bridgeSupportStatus)
   property bool attempted:false
   property var status:({state:"idle"})
@@ -23,6 +23,8 @@ Item {
   property string hoverId:""
   property string keyboardMonitor:""
   property real alwaysRevision:-1
+  property real raiseAck:0
+  property var earlyPresses:[]
   onAlwaysChanged:clearAlways()
   property string targetId:""
   property string lastTargetId:""
@@ -60,8 +62,12 @@ Item {
     error=value.state==="unavailable" ? String(value.error || (always ? "Always interactive previews are unavailable" : "Preview file drops are unavailable")) : ""
     if(value.state!=="ready") clearAlways()
     if(always && value.state==="ready" && typeof value.sceneOwner==="string" && /^[0-9a-f]{32}$/.test(value.sceneOwner)) {
-      if(sceneOwner!==value.sceneOwner) {clearAlways();sceneOwner=value.sceneOwner}
+      if(sceneOwner!==value.sceneOwner) {if(sceneOwner) clearAlways();sceneOwner=value.sceneOwner}
       updateAlways(value.sceneOwner,value.alwaysRevision,value.activeId,value.hoverId,value.keyboardMonitor || "")
+      if(earlyPresses.length) {
+        var queued=earlyPresses;earlyPresses=[]
+        queued.forEach(function(press) {drops.acceptPress(press)})
+      }
     }
     if(value.state==="unavailable") clearFeedback()
     if(value.state==="ready" && Number.isSafeInteger(value.targetRevision) && value.targetRevision>eventRevision) {
@@ -76,7 +82,7 @@ Item {
     }
   }
   function eligible(id) {return typeof id==="string" && !!id && targets.some(function(target) {return target.eligible===true && target.id===id})}
-  function clearAlways() {sceneOwner="";alwaysRevision=-1;activeId="";hoverId="";keyboardMonitor=""}
+  function clearAlways() {sceneOwner="";alwaysRevision=-1;raiseAck=0;earlyPresses=[];activeId="";hoverId="";keyboardMonitor=""}
   function updateAlways(owner,revision,active,hovered,monitor) {
     if(!always || !sceneOwner || owner!==sceneOwner || !Number.isSafeInteger(revision) || revision<0
         || revision<alwaysRevision || typeof active!=="string" || typeof hovered!=="string" || typeof monitor!=="string") return false
@@ -88,12 +94,20 @@ Item {
   }
   function clearFeedback() {clearAlways();targetId="";lastTargetId="";postDropId="";postDropGrace.stop()}
   function dropped(id) {postDropId=id;postDropGrace.restart()}
+  function acceptPress(press) {
+    var revision=Number(press[1])
+    if(press[0]!==sceneOwner || revision<=raiseAck) return false
+    if(eligible(press[2])) stash.previewContentPressed(press.slice(3).join(","),press[2])
+    raiseAck=revision
+    return true
+  }
   function nativeEvent(name,data) {
     if(name==="window-stash-preview-press" && always && stash.snapshot.settings.floatingPreviewOverlap==="allow") {
       var press=String(data || "").split(",")
-      if(press.length<3 || press[0]!==sceneOwner || !eligible(press[1])) return false
-      stash.previewContentPressed(press.slice(2).join(","),press[1])
-      return true
+      if(press.length<4 || !/^[0-9a-f]{32}$/.test(press[0]) || !/^\d+$/.test(press[1])
+          || !Number.isSafeInteger(Number(press[1])) || !/^[0-9a-f]{32}$/.test(press[2])) return false
+      if(!sceneOwner) {earlyPresses=earlyPresses.concat([press]).slice(-128);return true}
+      return acceptPress(press)
     }
     if(name==="window-stash-always" && always) {
       var state=String(data || "").split(",")

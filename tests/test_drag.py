@@ -130,6 +130,21 @@ class DropValidationTests(unittest.TestCase):
         self.assertIsNone(self.bridge.always)
         self.assertFalse(self.bridge.targets[0]['eligible'])
 
+    def test_replaying_native_raises_requires_both_overlap_and_always(self):
+        self.stash.preferences.update(floatingPreviewOverlap='allow',floatingPreviewInteraction='always')
+        scene={'always':True,'raiseAck':7,'targets':[dict(target(),stackable=True)]}
+        self.keeper.sync(scene)
+        self.assertTrue(self.bridge.targets[0]['stackable'])
+        self.assertEqual(self.bridge.always['raiseAck'],7)
+        self.stash.preferences['floatingPreviewOverlap']='prevent'
+        self.keeper.sync(scene)
+        self.assertFalse(self.bridge.targets[0]['stackable'])
+        self.assertNotIn('raiseAck',self.bridge.always)
+        self.stash.preferences['floatingPreviewOverlap']='allow'
+        self.keeper.sync(dict(scene,always=False))
+        self.assertFalse(self.bridge.targets[0]['stackable'])
+        self.assertIsNone(self.bridge.always)
+
     def test_handoff_requires_the_same_registered_identity_output_and_restore_reason(self):
         from unittest.mock import Mock
         self.stash.preferences['floatingPreviewInteraction']='always'
@@ -185,11 +200,12 @@ class DropValidationTests(unittest.TestCase):
         self.assertEqual(self.bridge.released,[self.keeper.owner])
     def test_parser_rejects_ambiguous_ids_shapes_duplicate_keys_and_unbounded_values(self):
         examples=[]
-        for key,value in (('id','no'),('eligible',1),('order',True),('order',-1),('monitor','bad\nname'),('viewKey','')):
+        for key,value in (('id','no'),('eligible',1),('stackable','yes'),('order',True),('order',-1),('monitor','bad\nname'),('viewKey','')):
             item=target();item[key]=value;examples.append({'targets':[item]})
         item=target();item['bounds']['width']=float('nan');examples.append({'targets':[item]})
         item=target();item['excludeRects']=[item['rect']]*17;examples.append({'targets':[item]})
         examples.extend(({'targets':[target(),target()]},{'targets':[target()]*129},{'targets':{},'unknown':1},{'targets':[], 'always':1}))
+        examples.extend({'targets':[target()],'raiseAck':v} for v in (-1, True, 9007199254740992))
         for value in examples:
             with self.subTest(value=value),self.assertRaises(ValueError):targets_request(value)
 

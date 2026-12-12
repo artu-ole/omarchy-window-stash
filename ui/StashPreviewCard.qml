@@ -332,7 +332,7 @@ Item {
       && (!unfolding || presence>=.999) && presence>=.999 && interactive && !retiring && ((!held && !moving) || positionChanging) && !resizing
       && !resizeResumePending && visibleForInteraction(interactionGeometryRevision) && thumbnail.hasContent && thumbnail.eligible
       && Interaction.validRect(image)
-    var value={monitor:screenName,viewKey:key,bounds:bounds,rect:Interaction.validRect(image) ? image : bounds,
+    var value={monitor:screenName,viewKey:key,stackable:config.floatingPreviewOverlap==="allow" && !expandedTile,bounds:bounds,rect:Interaction.validRect(image) ? image : bounds,
       excludeRects:positionChanging && Interaction.validRect(image) ? [image] : nativeExcludeRects(),eligible:!!ready}
     if(ready) value.id=displayRecord.id
     return value

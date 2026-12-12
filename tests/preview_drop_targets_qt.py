@@ -47,6 +47,8 @@ ShellRoot {
     property bool bridgeReloadBusy:false
     property bool lifecycleReady:true
     property bool captureAllowed:true
+    property var raised:[]
+    function previewContentPressed(monitor,id) {raised=raised.concat([monitor+"/"+id])}
     property var bridgeSupportStatus:({state:"current"})
     property var snapshot:({settings:{presentation:"previews",floatingPreviewInteraction:"off"}})
   }
@@ -123,6 +125,16 @@ ShellRoot {
             "Losing actual keyboard focus left a cue on the still-active preview")
           drops.message({state:"ready",sceneOwner:owner,activeId:"first",hoverId:"",keyboardMonitor:"DP-1",alwaysRevision:4})
           check(drops.keyboardMonitor==="DP-1","Status renewal could not recover a missed focus event")
+          fake.snapshot={settings:{presentation:"previews",floatingPreviewInteraction:"always",floatingPreviewOverlap:"allow"}}
+          var id="c".repeat(32),press=owner+",7,"+id+",DP-1"
+          drops.targets=drops.targets.map(function(t) {return Object.assign({},t,{id:id})})
+          drops.clearAlways()
+          check(drops.nativeEvent("window-stash-preview-press",press) && !fake.raised.length,"Early press bypassed owner verification")
+          drops.message({state:"ready",sceneOwner:owner,activeId:"",hoverId:"",alwaysRevision:0})
+          check(fake.raised[0]==="DP-1/"+id && drops.raiseAck===7 && JSON.parse(drops.requestStamp).raiseAck===7,
+            "The first validated press was not acknowledged")
+          check(!drops.nativeEvent("window-stash-preview-press",press) && fake.raised.length===1,"An old press redelivered")
+          check(!drops.nativeEvent("window-stash-preview-press","b".repeat(32)+",8,"+id+",DP-1"),"A foreign press raised a window")
           enable(false)
           check(!drops.hoverId && !drops.activeId && !drops.keyboardMonitor,"Disabled Always retained native focus")
           check(!drops.wanted && !process().running,"Interaction Off retained a passive DND destination")

@@ -50,7 +50,11 @@ Item {
     syncStack()
     // Repack from saved coordinates. Settling the old simulation would
     // overwrite deliberate overlap as the new layout moves the cards apart.
-    cardList().forEach(function(card) {world.remove(card.key);card.registered=false})
+    cancelBodyShortcut();finishResizeShortcut()
+    cardList().forEach(function(card) {
+      if(card.held || card.moving || card.resizing) card.cancelInteraction()
+      world.remove(card.key);card.registered=false
+    })
     scheduleLayout()
   }
   property var drafts:({})

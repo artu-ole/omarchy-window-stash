@@ -24,15 +24,18 @@ RELOAD_REQUIRED = 'Reload preview support in Window Stash Settings to use file d
 def targets_request(value):
     if value is None:
         return []
-    if (not isinstance(value, dict) or 'targets' not in value or set(value)-{'targets', 'always'}
+    if (not isinstance(value, dict) or 'targets' not in value or set(value)-{'targets', 'always', 'raiseAck'}
             or type(value.get('always', False)) is not bool):
         raise ValueError('Use a preview drop-target scene or null')
+    ack = value.get('raiseAck', 0)
+    if type(ack) is not int or not 0 <= ack <= 9007199254740991:
+        raise ValueError('Invalid preview stacking acknowledgement')
     targets = value['targets']
     if not isinstance(targets, list) or len(targets) > MAX_TARGETS:
         raise ValueError('A preview drop scene accepts at most 128 regions')
     result, keys = [], set()
     for item in targets:
-        allowed = {'id', 'monitor', 'viewKey', 'bounds', 'rect', 'excludeRects', 'order', 'eligible'}
+        allowed = {'id', 'monitor', 'viewKey', 'bounds', 'rect', 'excludeRects', 'order', 'eligible', 'stackable'}
         if not isinstance(item, dict) or set(item)-allowed:
             raise ValueError('Invalid preview drop target')
         monitor, key = item.get('monitor'), item.get('viewKey')
@@ -46,6 +49,9 @@ def targets_request(value):
         eligible, order = item.get('eligible', True), item.get('order', 0)
         if type(eligible) is not bool or type(order) is not int or not 0 <= order <= 2147483647:
             raise ValueError('Use boolean eligibility and a nonnegative integer stacking order')
+        stackable = item.get('stackable', False)
+        if type(stackable) is not bool:
+            raise ValueError('Use a boolean stacking flag')
         ident = item.get('id')
         if eligible and (not isinstance(ident, str) or not re.fullmatch(r'[0-9a-f]{32}', ident)):
             raise ValueError('An eligible drop target needs an exact stash record ID')
@@ -55,7 +61,7 @@ def targets_request(value):
         bounds = rectangle(item.get('bounds'))
         result.append(dict(id=ident if eligible else None, monitor=monitor, viewKey=key,
                            bounds=bounds, rect=rectangle(item.get('rect', bounds)),
-                           excludeRects=[rectangle(rect) for rect in excluded], order=order, eligible=eligible))
+                           excludeRects=[rectangle(rect) for rect in excluded], order=order, eligible=eligible, stackable=stackable))
     return result
 
 
@@ -64,7 +70,7 @@ class DragBridge(PreviewBridge):
         entries = []
         for target in targets:
             fields = ['monitor='+lua(target['monitor']), 'eligible='+lua(target['eligible']),
-                      'order='+lua(target['order']), 'bounds='+lua_rectangle(target['bounds']),
+                      'stackable='+lua(target.get('stackable', False)), 'order='+lua(target['order']), 'bounds='+lua_rectangle(target['bounds']),
                       'rect='+lua_rectangle(target['rect']),
                       'excludeRects={'+','.join(lua_rectangle(r) for r in target['excludeRects'])+'}']
             if target.get('window'):
@@ -80,6 +86,9 @@ class DragBridge(PreviewBridge):
                       +',fullscreen='+lua(always['fullscreen'])+',exitShortcut='+chord+'}')
             capabilities = 'info.capabilities.alwaysInteractive==true'
             message = 'Reload preview support in Window Stash Settings to use Always interactive previews'
+            if 'raiseAck' in always:
+                capabilities += ' and info.capabilities.previewStacking==true'
+                policy += ',raiseAck='+lua(always['raiseAck'])
         numbers = ['dropRevision', 'targetRevision']
         strings = ['targetId']
         flags = ['dragActive']
@@ -162,6 +171,7 @@ class DragKeeper:
             # A stale foreground card remains a blocker, never a portal to a
             # different preview behind it. Native code rechecks exact identity.
             entry = {key: target[key] for key in ('monitor', 'bounds', 'rect', 'excludeRects', 'order')}
+            entry['stackable'] = bool(always and target.get('stackable') and settings.get('floatingPreviewOverlap') == 'allow')
             entry['eligible'] = target['eligible'] and source is not None
             if entry['eligible']:
                 entry['window'] = source
@@ -191,6 +201,8 @@ class DragKeeper:
                 return dict(state='idle', count=0, dragActive=False, targetId='', dropRevision=0, targetRevision=0)
             self.acquired = True
             always = self.always_policy(settings) if direct else None
+            if always and settings.get('floatingPreviewOverlap') == 'allow':
+                always['raiseAck'] = value.get('raiseAck', 0)
             status = self.bridge.update_targets(self.owner, fresh, always)
             if always:
                 current = {(t['window']['id'], t['monitor']): t['window'] for t in fresh if t['eligible']}

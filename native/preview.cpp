@@ -111,6 +111,7 @@ struct DragTarget {
     std::vector<CBox> excluded;
     uint32_t order = 0;
     bool eligible = false;
+    bool stackable = false;
 };
 struct InputPolicy {
     bool keyboard = false;
@@ -120,10 +121,17 @@ struct InputPolicy {
     uint32_t exitModifiers = 0;
     bool operator==(const InputPolicy&) const = default;
 };
+struct PreviewRaise {
+    uint64_t revision;
+    std::string id;
+    PHLMONITORREF monitor;
+};
 struct DragTargetLease {
     Clock::time_point expires;
     std::vector<DragTarget> targets;
     std::optional<InputPolicy> always = std::nullopt;
+    bool tracksStack = false;
+    std::vector<PreviewRaise> pendingRaises;
 };
 struct DragDestination {
     Identity identity;
@@ -295,6 +303,7 @@ struct HoverTarget {
 std::optional<HoverTarget> alwaysHover;
 std::optional<Vector2D> routedPointer;
 uint64_t alwaysRevision = 0;
+uint64_t raiseRevision = 0;
 uint64_t alwaysSession = 0;
 std::set<uint32_t> ordinaryButtons;
 std::set<uint32_t> releasedButtons;
@@ -1736,6 +1745,42 @@ struct DragHit {
     Vector2D local;
 };
 
+// Move only through ordinary preview slots on the same output. Group tiles,
+// folded icons and controls keep their reserved position above the cards.
+bool applyRaise(DragTargetLease& scene, const PreviewRaise& press) {
+    auto front = std::find_if(scene.targets.begin(), scene.targets.end(), [&](const auto& target) {
+        return target.stackable && target.monitor == press.monitor && target.identity && target.identity->id == press.id;
+    });
+    if (front == scene.targets.end())
+        return false;
+    uint32_t top = front->order;
+    for (auto& target : scene.targets) {
+        if (target.stackable && target.monitor == press.monitor && target.order > front->order) {
+            top = std::max(top, target.order);
+            --target.order;
+        }
+    }
+    front->order = top;
+    return true;
+}
+
+void raisePressedPreview() {
+    const auto scene = dragTargetOwners.find(interaction->sceneOwner);
+    const auto monitor = interaction->monitor.lock();
+    if (scene == dragTargetOwners.end() || !scene->second.tracksStack || !monitor)
+        return;
+    auto& lease = scene->second;
+    PreviewRaise press{++raiseRevision, interaction->identity.id, monitor};
+    if (applyRaise(lease, press)) {
+        // The socket delivers the press asynchronously. Keep native input and
+        // real DND hit testing correct even if an old scene renewal is in flight.
+        std::erase_if(lease.pendingRaises, [&](const auto& prior) {return prior.monitor == press.monitor && prior.id == press.id;});
+        lease.pendingRaises.push_back(press);
+    }
+    postPreviewEvent("window-stash-preview-press", interaction->sceneOwner + "," + std::to_string(press.revision)
+                     + "," + press.id + "," + monitor->m_name);
+}
+
 const DragTarget* frontTarget(const Vector2D& global, std::string& frontOwner) {
     const DragTarget* front = nullptr;
     const auto now = Clock::now();
@@ -2387,10 +2432,8 @@ void mouseButton(const IPointer::SButtonEvent& event, Event::SCallbackInfo& info
     interaction->lastGlobal = position;
     if (pressed) {
         if (interaction->buttons.empty()) {
-            if (!interaction->sceneOwner.empty()) {
-                if (const auto monitor = interaction->monitor.lock())
-                    postPreviewEvent("window-stash-preview-press", interaction->sceneOwner + "," + interaction->identity.id + "," + monitor->m_name);
-            }
+            if (!interaction->sceneOwner.empty())
+                raisePressedPreview();
             interaction->grab = point.surface;
             interaction->grabOffset = point.root - point.local;
         }
@@ -2965,7 +3008,14 @@ int dragTargets(lua_State* state) {
         const auto owner = stringField(state, 1, "owner");
         if (!hexadecimal(owner, 32))
             throw std::invalid_argument("Invalid drag target owner");
-        DragTargetLease lease{Clock::now() + LEASE_TIME, {}, std::nullopt};
+        DragTargetLease lease{};
+        lease.expires = Clock::now() + LEASE_TIME;
+        lua_getfield(state, 1, "raiseAck");
+        lease.tracksStack = !lua_isnil(state, -1);
+        if (lease.tracksStack && (!lua_isinteger(state, -1) || lua_tointeger(state, -1) < 0))
+            throw std::invalid_argument("Invalid preview stacking acknowledgement");
+        const auto raiseAck = static_cast<uint64_t>(lua_tointeger(state, -1));
+        lua_pop(state, 1);
         lua_getfield(state, 1, "always");
         if (!lua_isnil(state, -1)) {
             if (lua_type(state, -1) != LUA_TTABLE || !handoffSupported)
@@ -3008,6 +3058,11 @@ int dragTargets(lua_State* state) {
                 checkOutput(box);
                 return box;
             };
+            lua_getfield(state, item, "stackable");
+            if (!lua_isnil(state, -1) && lua_type(state, -1) != LUA_TBOOLEAN)
+                throw std::invalid_argument("Invalid preview stacking flag");
+            target.stackable = lease.always && lease.tracksStack && lua_toboolean(state, -1);
+            lua_pop(state, 1);
             target.bounds = rectangle("bounds");
             target.rect = rectangle("rect");
             lua_getfield(state, item, "order");
@@ -3047,6 +3102,10 @@ int dragTargets(lua_State* state) {
         const auto old = dragTargetOwners.find(owner);
         if (old != dragTargetOwners.end() && old->second.always != lease.always && interaction && interaction->sceneOwner == owner)
             endInteraction("settings");
+        if (old != dragTargetOwners.end() && lease.tracksStack && lease.always)
+            for (const auto& press : old->second.pendingRaises)
+                if (press.revision > raiseAck && applyRaise(lease, press))
+                    lease.pendingRaises.push_back(press);
         if (accepted)
             dragTargetOwners[owner] = std::move(lease);
         else
@@ -3387,6 +3446,7 @@ int status(lua_State* state) {
     booleanField(state, "interactiveResize", true);
     booleanField(state, "dragDrop", dragDropSupported);
     booleanField(state, "alwaysInteractive", handoffSupported);
+    booleanField(state, "previewStacking", handoffSupported);
     field(state, "dragDropError", dragDropError);
     field(state, "fullscreenError", fullscreenError);
     field(state, "fullscreenProtocol", 1);
