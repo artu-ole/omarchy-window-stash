@@ -25,6 +25,8 @@ Item {
   property size sourceSize:Qt.size(640,420)
   property bool hasFrame:true
   property int restarts:0
+  property int starts:0
+  onActiveChanged:if(active) starts++
   readonly property bool eligible:active
   readonly property bool hasContent:active && hasFrame
   function contentRect() {return {x:0,y:0,width:width,height:height}}
@@ -52,6 +54,7 @@ ShellRoot {
   QtObject {
     id:fake
     property var saved:({})
+    property var snapshot:({positions:{"output:origin":{"preview:window:first":[240,160,320,2]}}})
     property var pendingCloseIds:({})
     property var states:({})
     property var requests:[]
@@ -65,7 +68,6 @@ ShellRoot {
     property bool pointerKnown:false
     property point pointerPosition:Qt.point(0,0)
     signal pointerClicked(real x,real y,int button)
-    signal snapshotChanged()
     function groupClosing(group) {return false}
     function positionPending(key) {return false}
     function recordPreviewPosition(m,key,x,y,width,aspect) {
@@ -203,17 +205,22 @@ ShellRoot {
           check(tile && fake.verifications===1 && !!tile.sourceGeometryState,"A resized non-lead tile did not verify native geometry")
           check(!tile.geometryReady && !tile.details().interaction.interactEnabled,"An unverified resized tile enabled input")
           previews.closeExpansion()
+          previews.groups=[]
+          var next=Object.assign({},fake.saved);next["preview:window:first"]=[200,180,280,2];fake.saved=next
+          root.phase=31;return
+        } else if(root.phase===31) {
+          requestsBeforeReplacement=fake.requests.length
           previews.groups=[{key:"window:first",windows:[{id:"restashed",phase:"stashed",size:[800,600],title:"Restashed",app:"test"}]}]
+          root.phase=11;return
         } else if(root.phase===11) {
-          image().sourceSize=Qt.size(800,600);image().hasFrame=true
-          one().aspectOverride=2
-          check(!one().sourceGeometryState && !one().geometryReady && !one().beginNativeInteraction(),"A new UUID enabled input against the old natural frame before saved-aspect reflow")
-          var next=Object.assign({},fake.saved);next[one().key]=[200,180,280,2];fake.saved=next
-          previews.applySavedShape(one())
-          check(fake.requests[fake.requests.length-1].id==="restashed" && fake.requests[fake.requests.length-1].aspect===2,"Saved custom proportions were not reapplied to the new exact UUID")
+          check(image().visible && image().starts===0 && !image().hasContent,"Re-stash captured the desktop aspect before applying saved proportions")
+          check(!one().geometryReady && !one().beginNativeInteraction(),"A new UUID enabled input before saved-aspect reflow")
+          check(fake.requests.length===requestsBeforeReplacement+1 && fake.requests[requestsBeforeReplacement].id==="restashed"
+            && fake.requests[requestsBeforeReplacement].aspect===2,"Saved proportions were not requested once for the new UUID")
+          image().hasFrame=false
           fake.readyFor("restashed",2,[800,400])
         } else if(root.phase===12) {
-          check(!one().geometryReady && !image().hasContent,"Re-stash enabled input before replacing its old capture")
+          check(image().active && image().starts===1 && image().restarts===0 && !one().geometryReady && !image().hasContent,"Re-stash did not start a single fresh capture after reflow")
           image().sourceSize=Qt.size(800,400);image().hasFrame=true
         } else if(root.phase===13) {
           check(one().record.id==="restashed" && one().geometryReady && one().aspectOverride===2,"Re-stash did not recover saved proportions and fresh-frame readiness")
@@ -262,6 +269,14 @@ ShellRoot {
           if(root.freeCornerIndex<4) {root.phase=15;return}
           var locked=Object.assign({},previews.config);locked.floatingPreviewLock="locked";previews.config=locked
           check(!one().beginResizeGesture("bottom-right",true) && one().shortcutResizeCorner(0,0)==="","Locked preview accepted a corner gesture")
+          previews.groups=[{key:"window:first",windows:[{id:"mirrored",monitorName:"origin",phase:"stashed",size:[800,600],app:"test"}]}]
+        } else if(root.phase===18) {
+          check(!image().active && fake.states.mirrored.requestedAspect===2,"A second display applied its own shape to a shared source")
+          var failed=Object.assign({},fake.states)
+          failed.mirrored=Object.assign({},failed.mirrored,{pending:false,nativeRequired:true})
+          fake.states=failed
+        } else if(root.phase===19) {
+          check(image().active && !one().geometryReady,"Missing resize support blocked passive capture or allowed stale input")
           console.log("PREVIEW_ASPECT_CARDS_QT_PASS");Qt.quit()
         }
         root.phase++

@@ -18,6 +18,7 @@ Item {
   required property Item coordinateRoot
   required property string screenName
   property bool captureAllowed:true
+  property bool deferCapture:false
   property bool interactive:true
   property bool retiring:false
   property bool movable:true
@@ -435,10 +436,11 @@ Item {
   function syncSourceGeometry() {
     var state=sourceGeometryState
     if(!state || !state.ready || !state.captureRevision || state.captureRevision===appliedGeometryEpoch || resizing || !visible || !captureAllowed || retiring || (displayRecord && displayRecord.previewFolded===true)) return
+    var restart=thumbnail.active
     appliedGeometryEpoch=state.captureRevision;expectedSourceAspect=Number(state.aspect);awaitingGeometryCapture=true
     sourceGeometryAccepted(state)
-    if(typeof thumbnail.restartCapture==="function") thumbnail.restartCapture()
-    else awaitingGeometryCapture=false
+    if(restart && typeof thumbnail.restartCapture==="function") thumbnail.restartCapture()
+    else checkGeometryFrame()
   }
   function checkGeometryFrame() {
     if(awaitingGeometryCapture && frameMatchesGeometry()) awaitingGeometryCapture=false
@@ -494,7 +496,8 @@ Item {
     height:Math.max(1,card.height-card.dimensions.header-card.dimensions.inset*2)
     record:card.displayRecord;stash:card.stash
     mode:card.live ? "live" : "still"
-    active:card.captureAllowed && card.visible && !card.retiring && !!card.displayRecord && card.displayRecord.previewFolded!==true
+    visible:card.captureAllowed && card.visible && !card.retiring && !!card.displayRecord && card.displayRecord.previewFolded!==true
+    active:visible && !card.deferCapture
     animations:card.animations;animationSpeed:card.animationSpeed
     onSourceSizeChanged: {sourceObservation.restart();interactionGeometry.restart();geometryFrameCheck.restart()}
     onHasContentChanged: {sourceObservation.restart();interactionGeometry.restart();geometryFrameCheck.restart()}

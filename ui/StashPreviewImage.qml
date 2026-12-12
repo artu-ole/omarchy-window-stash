@@ -49,7 +49,7 @@ Item {
   readonly property CaptureItem captureView:captureLoader.item as CaptureItem
   readonly property bool hasContent:!!captureView && captureView.hasContent
   readonly property size sourceSize:hasContent && eligible ? captureView.sourceSize : Qt.size(0,0)
-  readonly property string status:!active || failed ? "unavailable" : hasContent ? "ready" : "loading"
+  readonly property string status:failed || (!active && !visible) ? "unavailable" : hasContent ? "ready" : "loading"
   readonly property var desktop:DesktopEntries.heuristicLookup(record ? String(record.app || "") : "")
   readonly property string appIcon:desktop && desktop.icon ? String(desktop.icon) : "application-x-executable"
   visible:active

@@ -4,6 +4,7 @@ import Quickshell
 import qs.Commons
 import qs.Commons as Commons
 import "FloatingPreviewModel.js" as Geometry
+import "Model.js" as Model
 
 Item {
   id:previews
@@ -424,8 +425,14 @@ Item {
   }
   function applySavedShape(card) {
     if(!card || !card.visible || card.retiring || card.resizing || card.interactionBusy || card.resizeResumePending || card.expandedTile
-        || !card.record || !card.imageReadyForShape()) return
-    var size=card.capturedSourceSize(),state=typeof stash.previewGeometryState==="function" ? stash.previewGeometryState(card.record.id) : null
+        || !card.record) return
+    var state=card.sourceGeometryState
+    if(card.deferCapture && !state) {
+      requestShape(card,card.openingAspect,"width",true)
+      return
+    }
+    if(!card.imageReadyForShape()) return
+    var size=card.capturedSourceSize()
     if(state && state.ready && Math.abs(Number(state.aspect)-card.aspectOverride)<=Math.max(Number(state.aspect),card.aspectOverride)*.0001 && card.frameMatchesGeometry()) return
     if(card.aspectOverride>0 && !Geometry.sameAspect([card.aspectOverride,1],[size.width,size.height])) {
       if(state && Math.abs(Number(state.requestedAspect)-card.aspectOverride)<=card.aspectOverride*.0001) return
@@ -643,8 +650,35 @@ Item {
       stageOrigin:unfolding ? folded.originFor(group.windows) : null
       width:280
       aspectOverride:target ? target.aspectOverride || 0 : 0
+      // A re-stashed window starts at its desktop size. Reflow it before the
+      // first capture so the old frame never flashes inside the saved shape.
+      property string preparedId:""
+      readonly property real openingAspect: {
+        if(!record || record.id===preparedId || !target || typeof stash.requestPreviewAspect!=="function") return 0
+        // All displays share one parked source. Prefer the shape saved on
+        // the display where the window was minimized, whichever card loads first.
+        if(record.monitorName && record.monitorName!==screenName) {
+          const origin=stash.screenMonitor(record.monitorName)
+          const positions=origin && stash.snapshot.positions[Model.staticDockMonitorKey(origin)]
+          const saved=positions && Geometry.savedAspect(positions[key])
+          if(saved) return saved
+        }
+        return target.aspectOverride || 0
+      }
+      deferCapture: openingAspect>0 && !Geometry.sameAspect(record.size,[openingAspect,1])
+        && (!sourceGeometryState || sourceGeometryState.pending || (sourceGeometryState.ready && appliedGeometryEpoch!==sourceGeometryState.captureRevision))
+      // An unresponsive app may never acknowledge its resize. Keep the
+      // passive preview available while geometryReady continues to guard input.
+      Timer {
+        interval:2500;running:card.deferCapture && card.captureAllowed && !card.retiring
+        onTriggered:card.preparedId=card.record.id
+      }
       onInputChanged:previews.scheduleRegions()
-      onSourceAspectObserved:function(recordId,width,height) {previews.observeSource(recordId,width,height);previews.applySavedShape(card)}
+      onSourceAspectObserved:function(recordId,width,height) {
+        preparedId=recordId
+        previews.observeSource(recordId,width,height)
+        previews.applySavedShape(card)
+      }
       onSourceGeometryAccepted:function(state) {previews.acceptShape(card,state)}
       onProportionsResetRequested:previews.resetShape(card)
       onGeometryReleased:sourceGeometryDelay.restart()
