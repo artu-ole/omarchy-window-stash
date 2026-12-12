@@ -26,7 +26,7 @@ on tiled workspaces remain supported.
 
 ## Installation
 
-Works on **Omarchy 4 and 4.5**. Requires Python 3, Git, Hyprland Lua IPC
+Works on **Omarchy 4**, including **4.5 and 4.6**. Requires Python 3, Git, Hyprland Lua IPC
 (`hyprctl eval`/`repl`) with runtime `hl.bind`/`hl.on`, and the shell modules
 `qs.Commons`, `qs.Ui`, `Quickshell.Widgets`, `QtQuick.Effects` and `Quickshell.Wayland`.
 Run as your desktop user:
@@ -228,6 +228,8 @@ and **Enhanced**; floating previews use their own update policy.
 Enhanced rendering, custom proportions, Super gestures and interaction use a local
 Hyprland bridge, built/loaded automatically as needed. Requires x86-64, a C++26
 compiler, `pkg-config` and development headers matching the running compositor.
+The bridge cache must belong to your account. If Settings reports an unsafe cache,
+choose a private `XDG_CACHE_HOME` and let Window Stash build a fresh copy.
 Setup errors appear in Settings; ordinary stashing and Standard previews still work.
 Enhanced rendering is limited to 15 FPS, active interaction to its selected 30/60 FPS.
 Hidden previews release capture resources; capture pauses on lock/display sleep.
