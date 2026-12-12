@@ -2,6 +2,7 @@
 """Exercise always-interactive floating previews with two real GTK clients."""
 import os
 from pathlib import Path
+import subprocess
 import tempfile
 import uuid
 
@@ -43,6 +44,21 @@ def scene_ready(records):
 def focused_previews(session):
     view = session.surface()['floatingPreviews']
     return [card['recordId'] for card in view['cards'] + view['tiles'] if card['interaction']['keyboardFocused']]
+
+
+def cross_with_chord(session, destination, origin_log, destination_log, before_focus, after_focus):
+    ctrl = key_count(origin_log, 'Control_L', 'root-key')
+    f8 = key_count(origin_log, 'F8', 'root-key')
+    other = key_count(destination_log, 'F8', 'root-key')
+    with subprocess.Popen(['wtype', '-s', '100', '-P', 'Control_L', '-M', 'ctrl', '-s', '1000',
+                           '-k', 'F8', '-m', 'ctrl', '-p', 'Control_L', '-s', '100']) as held:
+        wait(lambda: key_count(origin_log, 'Control_L', 'root-key') > ctrl, 'The chord did not begin at its origin')
+        session.move(*destination)
+        assert focused_previews(session) == before_focus, 'Pointer motion split a held chord between windows'
+        held.wait(timeout=4)
+    wait(lambda: key_count(origin_log, 'F8', 'root-key') == f8 + 1 and key_count(destination_log, 'F8', 'root-key') == other,
+         'The second key of the held chord changed windows')
+    wait(lambda: focused_previews(session) == after_focus, 'Releasing the chord did not reconcile focus at the stationary pointer')
 
 
 def check_overlap(session, a, b, first_log, second_log):
@@ -224,11 +240,13 @@ def main():
             assert_source(record, geometry)
         print('PASS implicit app grab across previews, outside-click routing and unchanged parked geometry', flush=True)
 
-        configure('floatingPreviewKeyboardFocus', 'hover')
-        wait(lambda: shell('status')['previewDrops']['status'].get('followPointer'), 'Follow-pointer policy did not reach the bridge')
         assert not focused_previews(session), 'Outside click left keyboard focus in the stash'
         session.move(*a_point)
-        wait(lambda: focused_previews(session) == [a['id']], 'Pointer entry did not grant keyboard focus to A')
+        wait(lambda: shell('status')['previewDrops']['status'].get('hoverId') == a['id'], 'A did not receive pointer entry in click-focus mode')
+        assert not focused_previews(session), 'On-click policy granted keyboard focus on hover'
+        configure('floatingPreviewKeyboardFocus', 'hover')
+        wait(lambda: shell('status')['previewDrops']['status'].get('followPointer'), 'Follow-pointer policy did not reach the bridge')
+        wait(lambda: focused_previews(session) == [a['id']], 'Publishing hover focus missed the pointer already resting over A')
         session.keys('g')
         wait(lambda: key_count(first_log, 'g') == 1, 'Typing after pointer entry did not reach A')
         session.pointer.button(True)
@@ -259,11 +277,27 @@ def main():
         wait(lambda: key_count(public_log, 'i', 'root-key') == 1, 'Hover focus reacquired B after explicit release without leaving')
         session.move(*a_point)
         wait(lambda: focused_previews(session) == [a['id']], 'Re-entering A did not resume hover focus')
-        session.move(*outside)
+        cross_with_chord(session, b_point, first_log, second_log, [a['id']], [b['id']])
+        cross_with_chord(session, outside, second_log, public_log, [b['id']], [])
         session.keys('j')
         wait(lambda: key_count(public_log, 'j', 'root-key') == 1 and not focused_previews(session), 'Leaving all previews retained typing')
         assert key_count(first_log, 'j') == key_count(second_log, 'i') == 0
         assert key_count(second_log, 'k') == 0
+        cross_with_chord(session, a_point, public_log, first_log, [], [a['id']])
+        no_warps = h.call('repl', 'return hl.get_config("cursor.no_warps")')
+        assert no_warps in ('true', 'false'), no_warps
+        try:
+            h.eval('hl.config({cursor={no_warps=true}})')
+            held_position = h.read('cursorpos')
+            h.dispatch('focus', window='address:'+public)
+            wait(lambda: not focused_previews(session), 'An explicit compositor focus change retained the hidden keyboard target')
+            assert h.read('cursorpos') == held_position, 'Selecting a public window warped the pointer out of the preview'
+            session.move(a_point[0]+1, a_point[1])
+            session.keys('q')
+            wait(lambda: key_count(public_log, 'q', 'root-key') == 1, 'A minor motion stole focus back from the selected public window')
+        finally:
+            h.eval('hl.config({cursor={no_warps='+no_warps+'}})')
+        session.move(*outside)
         configure('floatingPreviewKeyboardFocus', 'click')
         print('PASS follow-pointer keyboard ownership, held-drag protection, explicit release and ordinary focus recovery', flush=True)
 

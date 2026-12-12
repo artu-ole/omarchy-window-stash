@@ -306,6 +306,19 @@ struct HoverTarget {
     PHLMONITORREF monitor;
 };
 std::optional<HoverTarget> alwaysHover;
+struct YieldedKeyboardFocus {
+    std::string owner;
+    std::string id;
+    PHLMONITORREF monitor;
+    CBox rect;
+};
+std::optional<YieldedKeyboardFocus> yieldedHoverFocus;
+struct PendingHoverEntry {
+    std::string owner;
+    std::string id;
+    Vector2D position;
+};
+std::optional<PendingHoverEntry> pendingHoverEntry;
 std::optional<Vector2D> routedPointer;
 uint64_t alwaysRevision = 0;
 uint64_t raiseRevision = 0;
@@ -346,6 +359,7 @@ std::optional<ReleasedKey> releaseTarget;
 
 bool validateInteraction();
 void endInteraction(const std::string& reason, bool refocus = true);
+void retryPendingHover();
 void interactionDetails(lua_State* state, const std::string& owner = "");
 void restoreKeyboard(Interaction& previous, bool refocus);
 void acquireKeyboard();
@@ -921,6 +935,8 @@ void keyboardSend(CSeatManager* seat, uint32_t time, uint32_t key, wl_keyboard_k
         }
     }
     reinterpret_cast<Original>(keyboardSendHook->m_original)(seat, time, key, state);
+    if (state == WL_KEYBOARD_KEY_STATE_RELEASED && pendingHoverEntry)
+        retryPendingHover();
 }
 
 #if STASH_HYPRLAND_057
@@ -961,6 +977,12 @@ void notifyAlways(const std::string& owner) {
     postPreviewEvent("window-stash-always", owner + "," + std::to_string(++alwaysRevision) + "," + activeId + "," + hoverId + "," + alwaysKeyboardMonitor(owner));
 }
 
+void yieldHoverFocus() {
+    pendingHoverEntry.reset();
+    if (interaction && interaction->followPointer)
+        yieldedHoverFocus = {interaction->sceneOwner, interaction->identity.id, interaction->monitor, interaction->rect};
+}
+
 bool keybindEvent(CKeybindManager* manager, std::any data, SP<IKeyboard> keyboard) {
     // A deferred physical release belongs to the same original application,
     // even if an exit already restored ordinary keyboard focus. This also keeps
@@ -977,6 +999,7 @@ bool keybindEvent(CKeybindManager* manager, std::any data, SP<IKeyboard> keyboar
         if (xkb_keysym_to_lower(symbol) == xkb_keysym_to_lower(interaction->exitSymbol) && modifiers == interaction->exitModifiers) {
             // Consume only this session's explicit exit press. InputManager did
             // not record it, so its later release cannot leak to another app.
+            yieldHoverFocus();
             endInteraction("shortcut");
             return false;
         }
@@ -1057,8 +1080,12 @@ void restoreKeyboard(Interaction& previous, bool refocus) {
 }
 
 void keyboardFocusChanged() {
-    if (changingKeyboardFocus || !interaction)
+    if (changingKeyboardFocus || endingInteraction)
         return;
+    if (!interaction) {
+        pendingHoverEntry.reset();
+        return;
+    }
     const auto root = interaction->keyboardSurface.lock();
     const auto focus = g_pSeatManager->m_state.keyboardFocus.lock();
     if (!interaction->keyboard || !interaction->keyboardFocused) {
@@ -1088,6 +1115,7 @@ void keyboardFocusChanged() {
     // An external focus change owns the seat now. It already received Wayland's
     // enter/held-key state; keep normal release bookkeeping for that transition.
     interaction->keyboardFocused = false;
+    yieldHoverFocus();
     notifyAlways(interaction->sceneOwner);
     interaction->keys.clear();
     if (root)
@@ -1384,6 +1412,8 @@ bool guardActivation(const PHLWINDOW& candidate, bool explicitFocus = false, con
 }
 
 Config::Actions::ActionResult dispatchFocus(PHLWINDOW candidate) {
+    if (candidate && !privateWindow(candidate))
+        yieldHoverFocus();
     if (guardActivation(candidate, true, "dispatcher-focus"))
         return {};
     // The focus dispatcher changes workspaces before rawWindowFocus. Guarding
@@ -1874,7 +1904,7 @@ bool pendingAlwaysHandoff(const EndedInteraction& ended) {
     return !ended.sceneOwner.empty() && ended.restoreRequested && !ended.handedOff && ended.handoffDeadline > Clock::now();
 }
 
-const DragTarget* alwaysTarget(const Vector2D& position, std::string& owner) {
+const DragTarget* alwaysTarget(const Vector2D& position, std::string& owner, const DragTarget** candidate = nullptr) {
     if (dragTargetOwners.empty() || (interaction && interaction->sceneOwner.empty())
         || std::none_of(dragTargetOwners.begin(), dragTargetOwners.end(), [](const auto& entry) { return entry.second.always.has_value(); })
         || endingInteraction || reloadPending
@@ -1883,6 +1913,8 @@ const DragTarget* alwaysTarget(const Vector2D& position, std::string& owner) {
         || g_layoutManager->dragController()->target() || protocolDragActive())
         return nullptr;
     const auto target = frontTarget(position, owner);
+    if (candidate)
+        *candidate = target;
     if (!target || !dragTargetOwners.at(owner).always || !validDragIdentity(*target->identity)
         || !sourceGeometryDetails(*target->identity).ready)
         return nullptr;
@@ -2322,28 +2354,78 @@ bool managementButton(const IPointer::SButtonEvent& event, Event::SCallbackInfo&
     return true;
 }
 
-const DragTarget* updateHoverFocus(const Vector2D& global, std::string& scene) {
-    auto target = alwaysTarget(global, scene);
+const DragTarget* updateHoverFocus(const Vector2D& global, std::string& scene, bool pointerEntry = true) {
+    const DragTarget* candidate = nullptr;
+    auto target = alwaysTarget(global, scene, &candidate);
+    if (!pointerEntry && candidate && (!pendingHoverEntry || scene != pendingHoverEntry->owner || candidate->identity->id != pendingHoverEntry->id)) {
+        pendingHoverEntry.reset();
+        return target;
+    }
+    if (pointerEntry) {
+        // Keep a real entry while the shell publishes policy, geometry or a
+        // new frame. A stationary pointer will not send another motion event.
+        if (candidate)
+            pendingHoverEntry = {scene, candidate->identity->id, global};
+        else if (interaction && interaction->followPointer)
+            pendingHoverEntry = {interaction->sceneOwner, "", global}; // Finish leaving once a held chord is released.
+        else
+            pendingHoverEntry.reset();
+        if (yieldedHoverFocus && (!yieldedHoverFocus->rect.containsPoint(global) || (target
+                && (target->identity->id != yieldedHoverFocus->id || target->monitor != yieldedHoverFocus->monitor
+                    || scene != yieldedHoverFocus->owner))))
+            yieldedHoverFocus.reset();
+    }
     if ((!interaction || !interaction->followPointer) && (!target || !dragTargetOwners.at(scene).always->followPointer))
         return target;
-    // Client grabs and compositor gestures keep their original keyboard owner.
-    // Releasing focus with the exit shortcut also holds until a new pointer entry.
     if (g_pSeatManager->m_seatGrab || !ordinaryButtons.empty() || !releasedButtons.empty()
-        || (static_cast<uint32_t>(g_pInputManager->getModsFromAllKBs()) & 64U) || (interaction && !interaction->buttons.empty()))
+        || !managementButtons.empty() || superClickGesture || protocolDragActive() || cancellingDrag
+        || !g_pInputManager->getKeysFromAllKBs().empty() || (static_cast<uint32_t>(g_pInputManager->getModsFromAllKBs()) & 77U)
+        || (interaction && (!interaction->buttons.empty() || !interaction->keys.empty())))
         return target;
-    const bool entering = target && !sameHoverTarget(scene, target);
     if (interaction && interaction->followPointer && (!target || interaction->sceneOwner != scene
             || interaction->identity.id != target->identity->id || interaction->monitor != target->monitor)) {
         endInteraction("pointer-left");
         target = alwaysTarget(global, scene);
     }
-    if (entering && target && !interaction && dragTargetOwners.at(scene).always->followPointer
-        && !target->identity->window->m_ruleApplicator->noFocus().valueOrDefault()) {
+    if (!target || !dragTargetOwners.at(scene).always->followPointer) {
+        if (pendingHoverEntry && pendingHoverEntry->id.empty())
+            pendingHoverEntry.reset();
+        return target;
+    }
+    const bool yielded = yieldedHoverFocus && yieldedHoverFocus->owner == scene
+        && yieldedHoverFocus->id == target->identity->id && yieldedHoverFocus->monitor == target->monitor;
+    if (yielded || target->identity->window->m_ruleApplicator->noFocus().valueOrDefault()) {
+        pendingHoverEntry.reset();
+        return target;
+    }
+    if (!interaction)
         startAlwaysInteraction(*target, scene);
-        acquireKeyboard();
-        target = alwaysTarget(global, scene);
+    if (interaction && interaction->followPointer && interaction->sceneOwner == scene
+        && interaction->identity.id == target->identity->id && interaction->monitor == target->monitor) {
+        if (!interaction->keyboardFocused) {
+            acquireKeyboard();
+            target = alwaysTarget(global, scene);
+        }
+        if (interaction && interaction->keyboardFocused)
+            pendingHoverEntry.reset();
     }
     return target;
+}
+
+void retryPendingHover() {
+    if (!pendingHoverEntry || endingInteraction || reloadPending)
+        return;
+    const auto lease = dragTargetOwners.find(pendingHoverEntry->owner);
+    if (lease == dragTargetOwners.end() || !lease->second.always || !lease->second.always->followPointer)
+        return;
+    const auto position = g_pInputManager->getMouseCoordsInternal();
+    if (position.distanceSq(pendingHoverEntry->position) > 2) {
+        pendingHoverEntry.reset();
+        return;
+    }
+    std::string scene;
+    if (const auto target = updateHoverFocus(position, scene, false))
+        setAlwaysHover(scene, target);
 }
 
 void mouseMove(const Vector2D& global, Event::SCallbackInfo& info) {
@@ -2425,11 +2507,13 @@ void mouseButton(const IPointer::SButtonEvent& event, Event::SCallbackInfo& info
     const auto position = g_pInputManager->getMouseCoordsInternal();
     const bool pressed = event.state == WL_POINTER_BUTTON_STATE_PRESSED;
     if (pressed && (!interaction || interaction->buttons.empty())) {
+        pendingHoverEntry.reset();
         std::string scene;
         auto target = alwaysTarget(position, scene);
-        if (target)
+        if (target) {
+            yieldedHoverFocus.reset();
             setAlwaysHover(scene, target);
-        else
+        } else
             releaseAlwaysHover();
         if (target && interaction && (interaction->sceneOwner != scene || interaction->identity.id != target->identity->id
                 || interaction->monitor != target->monitor)) {
@@ -3188,6 +3272,8 @@ int dragTargets(lua_State* state) {
         else
             dragTargetOwners.erase(owner);
         renewAlwaysInteraction(owner);
+        if (pendingHoverEntry && pendingHoverEntry->owner == owner)
+            retryPendingHover();
         if (alwaysHover && alwaysHover->owner == owner && (!interaction || interaction->buttons.empty()) && !protocolDragActive()) {
             std::string scene;
             const auto target = alwaysTarget(g_pInputManager->getMouseCoordsInternal(), scene);
@@ -3212,6 +3298,10 @@ int dragRelease(lua_State* state) {
         if (!hexadecimal(owner, 32))
             throw std::invalid_argument("Invalid drag target owner");
         dragTargetOwners.erase(owner);
+        if (pendingHoverEntry && pendingHoverEntry->owner == owner)
+            pendingHoverEntry.reset();
+        if (yieldedHoverFocus && yieldedHoverFocus->owner == owner)
+            yieldedHoverFocus.reset();
         renewAlwaysInteraction(owner);
         synchronize();
         lua_pushboolean(state, true);
