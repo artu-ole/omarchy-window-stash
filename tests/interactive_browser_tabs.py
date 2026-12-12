@@ -114,10 +114,19 @@ def hover_tab_shortcut(session, record, title, before, witness, observer):
     configure('floatingPreviewInteraction', 'always')
     configure('floatingPreviewKeyboardFocus', 'hover')
     wait(lambda: scene_ready((record, witness)), 'Hover-focused browser input did not register', timeout=150)
+    wait(lambda: shell('status')['previewDrops']['status'].get('followPointer'),
+         'Browser preview worker did not acknowledge follow-pointer mode')
     assert not focused_previews(session), 'The parked browser acquired focus before pointer entry'
     rect = ready(session, record)['imageRect']
-    session.move(rect['x'] + rect['width']/2, rect['y'] + rect['height']/2)
-    wait(lambda: focused_previews(session) == [record['id']], 'Hover did not give the browser keyboard focus')
+    y = rect['y'] + rect['height']/2
+    session.move(rect['x']-8, y)
+    session.move(rect['x']+rect['width']/2, y)
+    try:
+        wait(lambda: focused_previews(session) == [record['id']], 'Hover did not give the browser keyboard focus')
+    except AssertionError:
+        scene = shell('status')['previewDrops']
+        print('Browser pointer-entry diagnostics:', h.read('cursorpos'), rect, scene['status'], scene['targets'], flush=True)
+        raise
     session.keys('-M', 'ctrl', '-k', 't', '-m', 'ctrl')
     wait(lambda: 'new tab' in h.client(record['address'])['title'].lower(), 'Ctrl+T without a click did not open a real browser tab')
     assert_source(record, before)
