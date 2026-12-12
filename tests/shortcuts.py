@@ -47,8 +47,9 @@ def active_signature():
 
 
 def free_chords(settings):
-    foreign = foreign_bindings()
-    occupied = {(b.get('modmask'), str(b.get('key', '')).upper()) for b in foreign}
+    # One chord also exercises the local exit shortcut. Its guard sees every
+    # compositor binding, including disabled handles left by an earlier test.
+    occupied = {(b.get('modmask'), str(b.get('key', '')).upper()) for b in h.read('binds')}
     current = {settings.get(key) for key in KEYS}
     current.add(settings.get('floatingPreviewExitShortcut'))
     result = ['SUPER + CTRL + ALT + F'+str(n) for n in range(24, 0, -1)
@@ -92,7 +93,7 @@ def open_settings(session):
     shell('settings')
     wait(lambda: session.surface()['dialog']['visible'], 'Shortcut settings did not open')
     wait(lambda: {row['key'] for row in session.surface()['shortcutControls'] if row['key'] in KEYS} == set(KEYS),
-         'The three global shortcut controls were not created')
+         'The global shortcut controls were not created')
 
 
 def edit(session, key, value, enter=False):

@@ -179,6 +179,19 @@ class PreviewCompatibilityTests(unittest.TestCase):
                     self.assertEqual(self.bridge.calls[-1][0], 'update')
                     self.keeper.close()
 
+    def test_adaptive_only_observes_visible_parked_previews(self):
+        self.settings('off', 'standard', presentation='previews', floatingPreviewUpdate='adaptive')
+        self.assertEqual(self.keeper.sync([IDENT]), dict(state='ready', ids=[IDENT]))
+        self.assertIs(self.bridge.calls[-1][-1][0]['adaptive'], True)
+        self.settings('off', presentation='previews', floatingPreviewUpdate='live')
+        self.keeper.sync([IDENT])
+        self.assertNotIn('adaptive', self.bridge.calls[-1][-1][0])
+        self.settings('off', presentation='previews', floatingPreviewUpdate='adaptive')
+        self.saved[0]['previewFolded'] = True
+        self.save()
+        self.assertEqual(self.keeper.sync([IDENT])['ids'], [])
+        self.assertEqual(self.bridge.calls[-1][0], 'release')
+
     def test_floating_cards_still_standard_other_modes_and_no_visible_requests_never_lease(self):
         cases = [('still', 'enhanced', 'previews', [IDENT]), ('hover', 'standard', 'previews', [IDENT]),
                  ('live', 'standard', 'previews', [IDENT]), ('live', 'enhanced', 'floating', [IDENT]),

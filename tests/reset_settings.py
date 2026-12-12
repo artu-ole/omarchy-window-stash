@@ -116,7 +116,8 @@ def main():
                       previewTitles='hidden', previewDelay=75, previewHideDelay=87,
                       floatingPreviewSizing='preset', floatingPreviewScale='150', floatingPreviewUpdate='live', floatingPreviewResizeRate='release',
                       floatingPreviewTitles='shown', floatingPreviewFrame='shown', floatingPreviewLock='locked',
-                      floatingPreviewKeyboardFocus='hover', floatingPreviewOverlap='allow',
+                      floatingPreviewKeyboardFocus='hover', floatingPreviewFocusBadge='on', floatingPreviewOverlap='allow',
+                      floatingPreviewSnap='on', floatingPreviewMonitor='all', searchShortcut='',
                       floatingPreviewInteraction='on', floatingPreviewInteractionResize='on', floatingPreviewActivation='click', floatingPreviewKeyboard='click',
                       floatingPreviewInteractionFps='30', floatingPreviewControls='always', floatingPreviewFullscreen='desktop', floatingPreviewExitShortcut=chords[3],
                       minimizeShortcut=chords[0], restoreLastShortcut=chords[1], restoreOldestShortcut=chords[2])
@@ -167,7 +168,7 @@ def main():
         print('PASS Cancel, default Enter, Escape, outside dismissal and reopen leave preferences, shortcuts and windows unchanged', flush=True)
 
         # Draft text is intentionally never submitted. Reset must discard all
-        # three drafts, including fields whose dirty state blocks normal sync.
+        # drafts, including fields whose dirty state blocks normal sync.
         for key in shortcut_helpers.KEYS:
             session.click(shortcut_helpers.reveal(session, key))
             session.keys('-M', 'ctrl', '-k', 'a', '-m', 'ctrl')

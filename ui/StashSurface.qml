@@ -509,7 +509,7 @@ PanelWindow {
     var choices={}
     settingItems().forEach(function(item) {
       var row=item as SettingChoice
-      if (!row || ["presentation","floatingPreviewInteraction","floatingPreviewKeyboardFocus","floatingPreviewOverlap"].indexOf(row.modelData.key)<0) return
+      if (!row || ["presentation","floatingPreviewInteraction","floatingPreviewKeyboardFocus","floatingPreviewOverlap","floatingPreviewUpdate"].indexOf(row.modelData.key)<0) return
       var popup=row.selector.boundedPopup
       var list=popup ? popup.contentItem as ListView : null
       if (list && list.model) choices[row.modelData.key]=list.model.map(function(option) {
@@ -543,7 +543,7 @@ PanelWindow {
     readonly property alias helpButton:settingLabel.button
     readonly property alias helpDescription:settingHelp
     visible:(["previewSize","previewPlacement","previewTitles"].indexOf(modelData.key)<0 || surface.previewsEnabled)
-      && (modelData.key!=="livePreviewCompatibility" || surface.livePreviewsEnabled)
+      && (modelData.key!=="livePreviewCompatibility" || (surface.livePreviewsEnabled && !surface.stash.adaptivePreviews))
       && (modelData.key!=="hoverPreview" || !surface.previewMode)
       && ((modelData.key!=="floatingDirection" && modelData.key!=="floatingAnimation") || surface.floatingMode)
       && (["dockSide","staticDockLock"].indexOf(modelData.key)<0 || surface.config.presentation==="dock")
@@ -1348,7 +1348,7 @@ PanelWindow {
               Layout.fillWidth:true
               required property int index
               text:modelData.label; leftAlign:true; focusable:true
-              activeFocusOnTab:selected
+              activeFocusOnTab:selected || activeFocus
               Keys.onPressed:function(event) {
                 switch (event.key) {
                   case Qt.Key_Up: sectionRail.selectAt(index-1); break
@@ -1528,7 +1528,7 @@ PanelWindow {
                 }
                 ChoiceRows { id:renderingRows; model:SettingsPages.groups.renderingRows }
                 Text {
-                  visible:surface.livePreviewsEnabled && surface.config.livePreviewCompatibility==="enhanced" && text!==""
+                  visible:surface.livePreviewsEnabled && (surface.stash.adaptivePreviews || surface.config.livePreviewCompatibility==="enhanced") && text!==""
                   text:surface.stash.previewCompatibilityError || ""
                   textFormat:Text.PlainText
                   color:Commons.Color.urgent; font.family:surface.fonts.family; font.pixelSize:surface.fonts.caption

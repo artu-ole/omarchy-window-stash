@@ -438,6 +438,8 @@ def interaction_controls(session):
     assert choice(session, 'floatingPreviewKeyboard')['visible'], 'Always hides keyboard input policy'
     dropdown(session, 'floatingPreviewKeyboard', 'click')
     dropdown(session, 'floatingPreviewKeyboardFocus', 'hover')
+    dropdown(session, 'floatingPreviewFocusBadge')
+    reached.add('floatingPreviewFocusBadge')
     reached.add('floatingPreviewKeyboardFocus')
     configure('floatingPreviewKeyboardFocus', original['floatingPreviewKeyboardFocus'])
     configure('floatingPreviewKeyboard', 'mouse')
@@ -596,6 +598,7 @@ def main():
                     configure('floatingPreviewSizing', 'preset')
                     assert not choice(session, 'floatingPreviewResizeRate')['visible'], 'Size presets expose an inapplicable drag update control'
                     for key in ('floatingPreviewSizing', 'floatingPreviewScale', 'floatingPreviewUpdate',
+                                'floatingPreviewMonitor', 'floatingPreviewSnap',
                                 'floatingPreviewTitles', 'floatingPreviewFrame', 'floatingPreviewLock'):
                         assert show_setting(session, key)['visible'], 'Floating preview control is hidden: '+key
                         dropdown(session, key)

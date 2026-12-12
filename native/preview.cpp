@@ -92,6 +92,7 @@ struct Identity {
     pid_t pid = 0;
     uint64_t stable = 0;
     PHLWINDOWREF window;
+    bool adaptive = false;
 };
 struct SourceGeometry {
     bool ready = false;
@@ -2822,6 +2823,45 @@ void scheduleInteractionFrames() {
     }
 }
 
+// An idle view can stop copying pixels, but the client must still receive
+// frame callbacks. Watch the surface tree for the first new frame instead
+// of polling pixels, sampling screenshots, or relying on pointer activity.
+struct AdaptiveView {
+    struct Source {
+        WP<CWLSurfaceResource> surface;
+        CHyprSignalListener commit;
+    };
+    std::string id;
+    std::unordered_map<CWLSurfaceResource*, Source> sources;
+    static constexpr unsigned IDLE_TICKS = 12; // 800 ms at the passive lease cadence.
+    unsigned quiet = 0;
+
+    void wake() {
+        if (quiet == IDLE_TICKS)
+            postPreviewEvent("window-stash-preview-live", id);
+        quiet = 0;
+    }
+
+    void sample(const PHLWINDOW& window) {
+        if (!window->wlSurface() || !window->wlSurface()->resource())
+            return;
+        if (std::erase_if(sources, [](const auto& entry) { return entry.second.surface.expired(); }))
+            wake();
+        window->wlSurface()->resource()->breadthfirst([this](SP<CWLSurfaceResource> surface, const Vector2D&, void*) {
+            if (sources.contains(surface.get()))
+                return;
+            wake();
+            auto& source = sources[surface.get()];
+            source.surface = surface;
+            source.commit = surface->m_events.commit.listen([this] { wake(); });
+        }, nullptr);
+        if (quiet < IDLE_TICKS && ++quiet == IDLE_TICKS)
+            postPreviewEvent("window-stash-preview-idle", id);
+    }
+};
+
+std::unordered_map<CWindow*, AdaptiveView> adaptiveViews;
+
 void synchronize() {
     synchronizeDrag();
     if (alwaysHover && !dragTargetOwners.contains(alwaysHover->owner))
@@ -2873,6 +2913,13 @@ void synchronize() {
         const auto window = dragFeedback->identity.window.lock();
         active.emplace(window.get(), dragFeedback->identity);
     }
+    std::erase_if(adaptiveViews, [](auto& entry) {
+        const auto current = active.find(entry.first);
+        if (current != active.end() && current->second.adaptive && current->second.id == entry.second.id)
+            return false;
+        entry.second.wake();
+        return true;
+    });
     for (const auto& [window, identity] : previous)
         if (!active.contains(window))
             naturalSuspension(identity);
@@ -2919,8 +2966,14 @@ void frame() {
     std::vector<PHLWINDOW> snapshot;
     snapshot.reserve(active.size());
     for (const auto& [raw, identity] : active)
-        if (const auto window = identity.window.lock())
+        if (const auto window = identity.window.lock()) {
+            if (identity.adaptive) {
+                auto& view = adaptiveViews[raw];
+                view.id = identity.id;
+                view.sample(window);
+            }
             snapshot.emplace_back(window);
+        }
     for (const auto& window : snapshot) {
         if (interaction && interaction->identity.window == window) {
             // A quiescent output may have stopped rendering before the hidden
@@ -3771,6 +3824,7 @@ int status(lua_State* state) {
     booleanField(state, "superCornerResize", true);
     booleanField(state, "superRightResize", true);
     booleanField(state, "superScrollZoom", true);
+    booleanField(state, "adaptiveRendering", true);
     booleanField(state, "resizeCursor", true);
     booleanField(state, "interactiveResize", true);
     booleanField(state, "dragDrop", dragDropSupported);
@@ -3834,6 +3888,10 @@ int update(lua_State* state) {
             identity.tag = stringField(state, table, "tag");
             identity.address = integerHex(stringField(state, table, "address"));
             identity.stable = integerHex(stringField(state, table, "stable_id"));
+            lua_pushliteral(state, "adaptive");
+            lua_rawget(state, table);
+            identity.adaptive = lua_isboolean(state, -1) && lua_toboolean(state, -1);
+            lua_pop(state, 1);
             if (!hexadecimal(identity.id, 32) || identity.tag != "window-stash-" + identity.id)
                 throw std::invalid_argument("Invalid stash ownership identity");
             lua_pushliteral(state, "pid");

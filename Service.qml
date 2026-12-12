@@ -21,7 +21,7 @@ Item {
   property string lifecycleFailureDetail: ""
   property var lifecycleWarnings: []
   property var activeShortcuts: ({})
-  property var snapshot: ({windows: [], monitors: [], settings: {presentation: "floating", scope: "global", grouping: "window", restoreDestination: "current", iconShape: "auto", sizePreset:"100", floatingDirection: "vertical", floatingAnimation:"arc", dragMotion:"physics", dockSide: "bottom", staticDockLock:"locked", floatingPlacement:"edges", dockCorners:"theme", dockCornerRadius:12, iconFrame:"hidden", dockFrame:"hidden", animations:"full", animationSpeed:"normal", dockOpacity:100, iconOpacity:100, hoverPreview:"off", livePreviewCompatibility:"standard", previewSize:"medium", previewPlacement:"auto", previewTitles:"shown", previewDelay:400, previewHideDelay:200, floatingPreviewMonitor:"focused", floatingPreviewSizing:"free", floatingPreviewScale:"100", floatingPreviewUpdate:"hover", floatingPreviewResizeRate:"realtime", floatingPreviewTitles:"hidden", floatingPreviewFrame:"hidden", floatingPreviewLock:"unlocked", floatingPreviewOverlap:"prevent", floatingPreviewInteraction:"off", floatingPreviewActivation:"explicit", floatingPreviewKeyboard:"mouse", floatingPreviewKeyboardFocus:"click", floatingPreviewFocusBadge:"off", floatingPreviewInteractionFps:"monitor", floatingPreviewControls:"hover", floatingPreviewFullscreen:"preview", floatingPreviewInteractionResize:"off", floatingPreviewExitShortcut:"CTRL + ALT + Escape"}, positions: {}})
+  property var snapshot: ({windows: [], monitors: [], settings: {presentation: "floating", scope: "global", grouping: "window", restoreDestination: "current", iconShape: "auto", sizePreset:"100", floatingDirection: "vertical", floatingAnimation:"arc", dragMotion:"physics", dockSide: "bottom", staticDockLock:"locked", floatingPlacement:"edges", dockCorners:"theme", dockCornerRadius:12, iconFrame:"hidden", dockFrame:"hidden", animations:"full", animationSpeed:"normal", dockOpacity:100, iconOpacity:100, hoverPreview:"off", livePreviewCompatibility:"standard", previewSize:"medium", previewPlacement:"auto", previewTitles:"shown", previewDelay:400, previewHideDelay:200, floatingPreviewMonitor:"focused", floatingPreviewSizing:"free", floatingPreviewScale:"100", floatingPreviewUpdate:"hover", floatingPreviewResizeRate:"realtime", floatingPreviewTitles:"hidden", floatingPreviewFrame:"hidden", floatingPreviewLock:"unlocked", floatingPreviewOverlap:"prevent", floatingPreviewSnap:"off", floatingPreviewInteraction:"off", floatingPreviewActivation:"explicit", floatingPreviewKeyboard:"mouse", floatingPreviewKeyboardFocus:"click", floatingPreviewFocusBadge:"off", floatingPreviewInteractionFps:"monitor", floatingPreviewControls:"hover", floatingPreviewFullscreen:"preview", floatingPreviewInteractionResize:"off", floatingPreviewExitShortcut:"CTRL + ALT + Escape"}, positions: {}})
   property var queue: []
   property bool pendingRefresh: false
   property string lastError: ""
@@ -85,16 +85,37 @@ Item {
     return !!monitor && root.captureAllowedFor(monitor.name)
   })
   onCapturePollNeededChanged:if (!capturePollNeeded) captureState={known:false,monitors:[],checkedAt:0,error:""}
+  readonly property bool adaptivePreviews:snapshot.settings.presentation==="previews" && snapshot.settings.floatingPreviewUpdate==="adaptive"
+  property var idlePreviews:({})
+  function setPreviewIdle(id,idle) {
+    if(!adaptivePreviews || !previewCompatibilityIds.includes(id) || !!idlePreviews[id]===idle) return
+    const next=Object.assign({},idlePreviews)
+    if(idle) next[id]=true
+    else delete next[id]
+    idlePreviews=next
+  }
+  onAdaptivePreviewsChanged: {
+    idlePreviews={}
+    if(previewCompatibilityWorker) previewCompatibilityWorker.send()
+  }
   readonly property var previewCompatibilityIds: {
     var liveSource=snapshot.settings.hoverPreview==="live"
       || (snapshot.settings.presentation==="previews" && ["hover","live"].indexOf(snapshot.settings.floatingPreviewUpdate)>=0)
-    if (bridgeReloadBusy || !captureAllowed || !liveSource || snapshot.settings.livePreviewCompatibility!=="enhanced") return []
+    if (bridgeReloadBusy || !captureAllowed || !(adaptivePreviews || (liveSource && snapshot.settings.livePreviewCompatibility==="enhanced"))) return []
     var ids=Object.keys(previewCompatibilityRequests).map(function(key) { return root.previewCompatibilityRequests[key] })
     return ids.filter(function(id,index) { return ids.indexOf(id)===index }).sort().slice(0,128)
   }
   readonly property string previewCompatibilityStamp:JSON.stringify(previewCompatibilityIds)
   readonly property PreviewKeeperHost previewCompatibilityWorker:previewKeeper.item as PreviewKeeperHost
-  onPreviewCompatibilityStampChanged:if (previewCompatibilityWorker) previewCompatibilityWorker.send()
+  onPreviewCompatibilityStampChanged: {
+    const expired=Object.keys(idlePreviews).filter(id=>!previewCompatibilityIds.includes(id))
+    if(expired.length) {
+      const next=Object.assign({},idlePreviews)
+      expired.forEach(id=>delete next[id])
+      idlePreviews=next
+    }
+    if(previewCompatibilityWorker) previewCompatibilityWorker.send()
+  }
   property bool contextOpen:false
   property var previewInteractionRequest:null
   property var previewInteractionPendingRequest:null
@@ -376,6 +397,7 @@ Item {
           }
         }
         onExited:function(code) {
+          root.idlePreviews={}
           if (code!==0 && !root.previewCompatibilityError) root.previewCompatibilityError="Live preview support is unavailable; standard previews remain available"
         }
       }
@@ -1185,9 +1207,10 @@ Item {
     options.previewPlacement=["auto","above","below","left","right"]; options.previewTitles=["shown","hidden"]
     options.floatingPreviewSizing=["free","preset"]; options.floatingPreviewScale=options.sizePreset
     options.floatingPreviewMonitor=["focused","all"].concat(snapshot.monitors.filter(m=>/^[a-zA-Z0-9_.-]{1,128}$/.test(m.name)).map(m=>"output:"+m.name))
-    options.floatingPreviewUpdate=["still","hover","live"]; options.floatingPreviewTitles=["shown","hidden"]
+    options.floatingPreviewUpdate=["still","hover","adaptive","live"]; options.floatingPreviewTitles=["shown","hidden"]
     options.floatingPreviewResizeRate=["immediate","realtime","balanced","efficient","release"]
     options.floatingPreviewFrame=["shown","hidden"]; options.floatingPreviewLock=["locked","unlocked"]; options.floatingPreviewOverlap=["prevent","allow"]
+    options.floatingPreviewSnap=["off","on"]
     options.floatingPreviewInteractionResize=["off","on"]; options.floatingPreviewInteraction=["off","on","always"]; options.floatingPreviewActivation=["explicit","ignore","click"]
     options.floatingPreviewKeyboard=["mouse","click"]; options.floatingPreviewKeyboardFocus=["click","hover"]; options.floatingPreviewInteractionFps=["monitor","30","60","uncapped"]
     options.floatingPreviewControls=["hover","always"]; options.floatingPreviewFullscreen=["preview","desktop"]
@@ -1329,6 +1352,10 @@ Item {
       if (!event) return
       // Input, hover and drop events have their own handlers. Only a
       // restore can change membership and needs the normal refresh below.
+      if(event.name==="window-stash-preview-idle" || event.name==="window-stash-preview-live") {
+        root.setPreviewIdle(String(event.data),event.name==="window-stash-preview-idle")
+        return
+      }
       if (event.name==="window-stash-restore") root.restoreNativePreviewWindow(String(event.data || ""))
       else if (event.name.startsWith("window-stash-")) return
       if (event.name==="closewindow") delete root.previewZoomByAddress["0x"+String(event.data).replace(/^0x/,"")]

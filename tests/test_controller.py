@@ -1221,7 +1221,7 @@ assert(neighbor.size.x==1256 and neighbor.size.y==750)
         self.assertEqual(self.stash.settings(),dict(presentation="floating",scope="workspace",
             grouping="app",iconShape="squircle",sizePreset="100",restoreDestination="current",floatingDirection="vertical",floatingAnimation="arc",dragMotion="physics",dockSide="bottom",staticDockLock="locked",floatingPlacement="edges",dockCorners="theme",dockCornerRadius=12,iconFrame="hidden",dockFrame="hidden",animations="full",animationSpeed="normal",dockOpacity=100,iconOpacity=100,
             hoverPreview="off",livePreviewCompatibility="standard",previewSize="medium",previewPlacement="auto",previewTitles="shown",previewDelay=400,previewHideDelay=200,
-            floatingPreviewSizing="free",floatingPreviewScale="100",floatingPreviewUpdate="hover",floatingPreviewResizeRate="realtime",floatingPreviewTitles="hidden",floatingPreviewFrame="hidden",floatingPreviewLock="unlocked",floatingPreviewOverlap="prevent",
+            floatingPreviewSizing="free",floatingPreviewScale="100",floatingPreviewUpdate="hover",floatingPreviewResizeRate="realtime",floatingPreviewTitles="hidden",floatingPreviewFrame="hidden",floatingPreviewLock="unlocked",floatingPreviewOverlap="prevent", floatingPreviewSnap="off",
             floatingPreviewInteraction="off",floatingPreviewInteractionResize="off",floatingPreviewActivation="explicit",floatingPreviewKeyboard="mouse",floatingPreviewKeyboardFocus="click",floatingPreviewFocusBadge="off",floatingPreviewInteractionFps="monitor",floatingPreviewControls="hover",floatingPreviewFullscreen="preview",
             floatingPreviewExitShortcut="CTRL + ALT + Escape",floatingPreviewMonitor="focused",searchShortcut="SUPER + SHIFT + Z",
             minimizeShortcut="SUPER + D",restoreLastShortcut="SUPER + Z",restoreOldestShortcut="SUPER + ALT + Z"))
@@ -1238,8 +1238,8 @@ assert(neighbor.size.x==1256 and neighbor.size.y==750)
     def test_floating_previews_choices_and_invalid_values_are_independent(self):
         choices = dict(floatingPreviewSizing=("free", "preset"), floatingPreviewResizeRate=("immediate", "realtime", "balanced", "efficient", "release"),
                        floatingPreviewScale=("50", "75", "100", "125", "150", "175", "200", "250", "300"),
-                       floatingPreviewUpdate=("still", "hover", "live"), floatingPreviewTitles=("shown", "hidden"),
-                       floatingPreviewFrame=("shown", "hidden"), floatingPreviewLock=("locked", "unlocked"), floatingPreviewOverlap=("prevent", "allow"),
+                       floatingPreviewUpdate=("still", "hover", "adaptive", "live"), floatingPreviewTitles=("shown", "hidden"),
+                       floatingPreviewFrame=("shown", "hidden"), floatingPreviewLock=("locked", "unlocked"), floatingPreviewOverlap=("prevent", "allow"), floatingPreviewSnap=("off", "on"),
                        floatingPreviewInteraction=("off", "on", "always"), floatingPreviewActivation=("explicit", "click", "ignore"),
                        floatingPreviewInteractionResize=("off", "on"))
         for key, values in choices.items():

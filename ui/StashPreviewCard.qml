@@ -104,8 +104,10 @@ Item {
     && config.floatingPreviewKeyboard==="click" && stash.alwaysPreviewKeyboardMonitor===screenName
   readonly property bool nativeHovered:alwaysHovered || (interactionRequested && stash.pointerKnown && Geometry.contains(nativeImageRect(),stash.pointerPosition.x,stash.pointerPosition.y))
   readonly property bool hovered:hover.hovered || pointer.containsMouse || nativeHovered
+  readonly property bool adaptive:config.floatingPreviewUpdate==="adaptive"
   readonly property bool live:alwaysHovered || alwaysFocused || interactionBusy || resizeResumePending || zoomPending || (sourceResizeActive && config.floatingPreviewResizeRate!=="release")
     || (displayRecord && Array.isArray(stash.previewDropFeedbackIds) && stash.previewDropFeedbackIds.indexOf(displayRecord.id)>=0)
+    || (adaptive && (hovered || !displayRecord || !stash.idlePreviews?.[displayRecord.id]))
     || (config.floatingPreviewUpdate || "hover")==="live" || ((config.floatingPreviewUpdate || "hover")==="hover" && hovered)
   readonly property bool moveAvailable:interactive && movable && config.floatingPreviewLock!=="locked" && !retiring && !resizeResumePending
     && (!interactionBusy || interactionActive)
@@ -555,7 +557,7 @@ Item {
     width:Math.max(1,card.width-card.dimensions.inset*2)
     height:Math.max(1,card.height-card.dimensions.header-card.dimensions.inset*2)
     record:card.displayRecord;stash:card.stash
-    mode:card.live ? "live" : "still"
+    mode:card.live ? "live" : card.adaptive ? "adaptive" : "still"
     // The parked window also changes size on displays that mirror this preview.
     resizeEpoch:card.sourceGeometryState && card.sourceGeometryState.dragging ? card.sourceGeometryState.epoch : 0
     resizing:card.sourceResizeActive || resizeEpoch!==0 || card.sourceGeometryPending || card.awaitingGeometryCapture

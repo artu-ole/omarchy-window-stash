@@ -152,7 +152,7 @@ def main():
         t.click(t.action('cancel')['rect'])
         assert h.client(a) and h.client(b), 'Cancelling close-all closed a window'
         t.click(t.action('restoreAll')['rect'])
-        wait(lambda:h.client(a)['workspace']['id']==t.workspace,'Restore all missed this workspace')
+        wait(lambda:h.client(a)['workspace'].get('id')==t.workspace,'Restore all missed this workspace')
         assert h.client(b)['workspace']['name'].startswith('special:'), 'Restore all escaped workspace scope'
         ra=t.park(a);t.resting();open_menu(t.icon(own_key))
         t.click(t.action('closeAll')['rect'])

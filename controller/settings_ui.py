@@ -8,6 +8,7 @@ EXPECTED_CHOICES = {
     "presentation": [["dock", "Static dock"], ["bubbles", "Floating icons"], ["floating", "Floating dock"], ["previews", "Floating previews"]],
     "floatingPreviewInteraction": [["off", "Off"], ["on", "Manual"], ["always", "Always"]],
     "floatingPreviewKeyboardFocus": [["click", "On click"], ["hover", "Follow pointer"]],
+    "floatingPreviewUpdate": [["still", "Snapshot"], ["hover", "Live on hover"], ["adaptive", "Adaptive"], ["live", "Always live"]],
     "floatingPreviewOverlap": [["prevent", "Prevent"], ["allow", "Allow"]],
 }
 

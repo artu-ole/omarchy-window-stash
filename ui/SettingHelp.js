@@ -13,6 +13,7 @@ var descriptions = {
   floatingDirection: "Vertical unfolds the stack into a column. Horizontal unfolds it into a row. The front icon stays in place.",
   floatingPlacement: "Snap to edges draws a floating item toward a screen edge after a drag. Free placement lets it settle anywhere in the available screen area.",
   floatingPreviewLock: "Unlocked lets you move previews and resize them when direct resizing is enabled. Locked keeps their positions and sizes fixed.",
+  floatingPreviewSnap: "Align nearby preview edges and leave an eight-pixel gap when dragging. Resize near another preview to match its width or height. Placement after dragging still controls screen edges.",
   floatingPreviewOverlap: "Prevent keeps previews apart. Allow lets you place them on top of each other. Click the exposed part of a preview to bring it to the front.",
 
   sizePreset: "Scale the icons and dock from 50% to 300%. At 100% they use their standard size.",
@@ -40,7 +41,7 @@ var descriptions = {
   floatingPreviewSizing: "With Resize directly, drag a side to change proportions or a corner to scale an unlocked preview. Choose Size presets to set one scale for all previews and disable drag resizing.",
   floatingPreviewScale: "Choose a preview width from 50% to 300% of the standard 280 logical pixels. Each preview scales down if needed to fit the screen.",
   floatingPreviewResizeRate: "Immediate sends the latest size without waiting. Responsive, Balanced and Efficient update about every 32, 80 and 200 ms. On release waits until you let go.",
-  floatingPreviewUpdate: "Snapshot keeps a still image. Live on hover updates while the pointer is over the preview. Always live updates whenever the preview is visible. An active interactive preview always updates.",
+  floatingPreviewUpdate: "Snapshot keeps a still image. Live on hover updates while the pointer is over the preview. Adaptive uses native preview support to pause capture when the app is idle and resume as soon as it draws or you hover. Always live updates whenever the preview is visible. An active interactive preview always updates.",
   floatingPreviewTitles: "Shown adds a title strip with the window name and a close button. Hidden leaves more space for the app.",
   floatingPreviewFrame: "Shown draws a background and border around the miniature. Hidden shows the app content edge to edge.",
 
@@ -71,7 +72,7 @@ function text(key, config) {
   }
   if (key === "floatingPreviewActivation" && settings.floatingPreviewInteraction === "on")
     return help + " Start interacting uses the first click to enter the preview and sends subsequent clicks to the app."
-  if (["minimizeShortcut", "restoreLastShortcut", "restoreOldestShortcut", "floatingPreviewExitShortcut"].indexOf(key) >= 0)
-    return help + " Type a chord such as SUPER + SHIFT + Z, then press Enter or choose Apply. Use × to disable it or ↺ to restore its default."
+  if (["minimizeShortcut", "restoreLastShortcut", "restoreOldestShortcut", "searchShortcut", "floatingPreviewExitShortcut"].indexOf(key) >= 0)
+    return help + " Type an unused chord, then press Enter or choose Apply. Use × to disable it or ↺ to restore its default."
   return help
 }

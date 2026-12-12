@@ -46,8 +46,11 @@ Item {
   readonly property string compatibilityKey:"preview:"+String(Date.now())+":"+String(Math.random())
   // Keep the existing rendering lease while rechecking the same window.
   // Only a freshly verified client can open a replacement capture.
-  readonly property bool compatibilityRequested:handleMatches && (eligible || !!resizeFrame.sourceItem) && mode==="live" && !!stash
-    && stash.snapshot.settings.livePreviewCompatibility==="enhanced"
+  // An idle adaptive view keeps its lease so the next client commit can
+  // wake capture even with the pointer on another monitor.
+  readonly property bool compatibilityRequested:handleMatches && (eligible || !!resizeFrame.sourceItem) && !!stash
+    && ((mode==="live" && stash.snapshot.settings.livePreviewCompatibility==="enhanced")
+      || (mode!=="still" && !!stash.adaptivePreviews))
   function syncCompatibility() { if (stash) stash.previewCompatibilityRequest(compatibilityKey,compatibilityRequested && record ? record.id : "") }
   onCompatibilityRequestedChanged:syncCompatibility()
   onIdentityKeyChanged: { resizeFrame.sourceItem=null; begin(); syncCompatibility() }

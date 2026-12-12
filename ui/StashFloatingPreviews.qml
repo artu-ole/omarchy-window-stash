@@ -251,6 +251,20 @@ Item {
     scheduleLayout()
     return true
   }
+  function dragCard(card,x,y) {
+    if(config.floatingPreviewSnap==="on") {
+      const offset=Geometry.snapOffset({x:x,y:y,width:card.width,height:card.height},card.key,world.simulation.bodies)
+      x+=offset.x || 0;y+=offset.y || 0
+      card.snapped=offset.x!==null || offset.y!==null
+    }
+    world.drag(card.key,x,y)
+  }
+  function releaseCard(card) {
+    // Drop a snapped card in place even with flick momentum enabled.
+    if(card.snapped && config.floatingPreviewSnap==="on") world.cancel(card.key,true)
+    else world.release(card.key)
+    card.snapped=false
+  }
   function moveShortcut(pending,x,y,release) {
     var card=cardForKey(pending.key),dx=x-pending.x,dy=y-pending.y
     if(!pending.dragging && Math.hypot(dx,dy)<=6) return false
@@ -269,8 +283,8 @@ Item {
       if(!card.held) {card.shortcutMoving=false;cancelBodyShortcut();return false}
       if(typeof stash.previewResizeCursor==="function") stash.previewResizeCursor(pending.serial,"move")
     }
-    world.drag(card.key,pending.left+dx,pending.top+dy)
-    if(release) {activationShortcut=null;world.release(card.key);scheduleLayout()}
+    dragCard(card,pending.left+dx,pending.top+dy)
+    if(release) {activationShortcut=null;releaseCard(card);scheduleLayout()}
     return true
   }
   function handleActivationShortcut(serial,phase,x,y) {
@@ -646,6 +660,7 @@ Item {
       readonly property var target:previews.layout.cards[key] || null
       property bool registered:false
       property var resizeOrigin:null
+      property bool snapped:false
       sourceResizeActive:resizing && !!resizeOrigin && (resizeOrigin.freeAspect || ["left","right","top","bottom"].indexOf(resizeOrigin.edge)>=0)
       property var shapeAnchor:null
       stash:previews.stash;config:previews.config;group:collection.dataByKey[groupKey] || ({key:groupKey,windows:[]})
@@ -698,8 +713,8 @@ Item {
       onGeometryReleased:sourceGeometryDelay.restart()
       onResizeResumePendingChanged: {previews.scheduleLayout();previews.scheduleRegions();sourceGeometryDelay.restart()}
       onMovePressed: {previews.closeExpansion();world.press(key)}
-      onMoveRequested:function(x,y) {world.drag(key,x,y)}
-      onMoveReleased:world.release(key)
+      onMoveRequested:function(x,y) {previews.dragCard(card,x,y)}
+      onMoveReleased:previews.releaseCard(card)
       onMoveCanceled:world.cancel(key,false)
       onResizePressed:function(corner) {
         previews.closeExpansion();world.remove(key);registered=false
@@ -710,7 +725,8 @@ Item {
       onResizeRequested:function(dx,dy,corner) {
         if(!resizeOrigin) return
         var reshape=resizeOrigin.freeAspect || ["left","right","top","bottom"].indexOf(corner)>=0
-        var rect=Geometry.resize(resizeOrigin,geometryRecord,previews.layoutArea,dx,dy,corner,titleVisible,frameVisible,resizeOrigin.aspect,resizeOrigin.freeAspect)
+        var rect=Geometry.resize(resizeOrigin,geometryRecord,previews.layoutArea,dx,dy,corner,titleVisible,frameVisible,
+          resizeOrigin.aspect,resizeOrigin.freeAspect,config.floatingPreviewSnap==="on" ? world.simulation.bodies : null)
         aspectOverride=reshape ? rect.aspect : resizeOrigin.custom
         width=rect.width;x=rect.x;y=rect.y
         if(resizeOrigin.freeAspect) shapeAnchor=Object.assign({},resizeOrigin,rect)

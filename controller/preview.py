@@ -99,6 +99,7 @@ class PreviewBridge:
         compatible['1.36.1'] = (*compatible['1.36.0'], '1.36.0')
         compatible['1.36.2'] = (*compatible['1.36.1'], '1.36.1')
         compatible['1.36.3'] = (*compatible['1.36.2'], '1.36.2')
+        compatible['1.36.4'] = (*compatible['1.36.3'], '1.36.3')
         versions.extend(compatible.get(self.version, ()))
         self.probe = PROBE + 'if not (' + ' or '.join('info.version == '+lua(value) for value in versions) + ") then error('" + RESTART_REQUIRED + "') end\n"
         self.ready = False
@@ -172,7 +173,10 @@ class PreviewBridge:
 
     def _update(self, owner, records):
         windows = ','.join('{' + ','.join(key+'='+lua(value) for key, value in record.items()) + '}' for record in records)
-        script = (self.probe + 'local result,err=' + API + '.update({owner=' + lua(owner)
+        probe = self.probe
+        if any(record.get('adaptive') for record in records):
+            probe += 'assert(info.capabilities and info.capabilities.adaptiveRendering, ' + lua(RESTART_REQUIRED) + ')\n'
+        script = (probe + 'local result,err=' + API + '.update({owner=' + lua(owner)
                   + ',windows={' + windows + '}}); assert(result,err); '
                   + 'assert(result.accepted==' + str(len(records))
                   + ", 'Preview source changed before the compatibility lease was acquired')")
@@ -201,13 +205,17 @@ class PreviewKeeper:
 
     def _matches_locked(self, wanted):
         settings = self.stash.settings()
+        adaptive = settings['presentation'] == 'previews' and settings['floatingPreviewUpdate'] == 'adaptive'
         live_source = (settings['hoverPreview'] == 'live'
                        or (settings['presentation'] == 'previews'
                            and settings['floatingPreviewUpdate'] in ('hover', 'live')))
-        enabled = live_source and settings['livePreviewCompatibility'] == 'enhanced'
+        enabled = adaptive or (live_source and settings['livePreviewCompatibility'] == 'enhanced')
         records = list(self.stash.state['windows']) if enabled else []
         matches = preview_records(records, self.stash.hypr.read('clients'), wanted,
                                   exclude_folded=settings['presentation'] == 'previews') if records and wanted else []
+        if adaptive:
+            for record in matches:
+                record['adaptive'] = True
         return enabled, matches
 
     def sync(self, wanted):

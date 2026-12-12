@@ -14,6 +14,33 @@ function bounded(rect,area) {
 const overlaps=(a,b)=>a.x<b.x+b.width-1e-6 && a.x+a.width>b.x+1e-6 && a.y<b.y+b.height-1e-6 && a.y+a.height>b.y+1e-6
 const record={id:'a',size:[640,420]}
 const area={x:12,y:26,width:1280,height:774}
+{
+  const peer={x:300,y:200,width:260,height:180},others={peer}
+  const nearPeer={x:573,y:197,width:230,height:150}
+  const snap=(target,peers=others)=>geometry.snapOffset(target,'self',peers)
+  let d=snap(nearPeer)
+  near(nearPeer.x+d.x,568);near(nearPeer.y+d.y,200)
+  d=snap({x:67,y:205,width:220,height:180})
+  near(d.x,5);near(d.y,-5)
+  for(const ignored of [{self:peer},{peer:{...peer,held:true}},{peer:{...peer,moving:true}},{peer:{...peer,y:600}}]) {
+    const offset=snap(nearPeer,ignored)
+    assert.equal(offset.x,null);assert.equal(offset.y,null)
+  }
+  assert.equal(snap({...nearPeer,x:580}).x,null,'Dragging away should release the edge')
+  const origin={x:568,y:200,width:200,height:150}
+  const change=(x,y,edge,free,peers)=>geometry.resize(origin,record,area,x,y,edge,false,false,4/3,free,peers)
+  near(change(56,0,'right',true,null).width,256)
+  near(change(56,0,'right',true,others).width,260)
+  const both=change(58,33,'bottom-right',true,others)
+  near(both.width,260);near(both.height,180);near(both.x,origin.x);near(both.y,origin.y)
+  const proportional=change(58,0,'bottom-right',false,others)
+  near(proportional.width,260);near(proportional.height,195)
+  const anchored=change(4,4,'top-left',true,others)
+  near(anchored.x,568);near(anchored.y,200)
+  near(anchored.x+anchored.width,768);near(anchored.y+anchored.height,350)
+  bounded(change(5000,5000,'bottom-right',true,others),area)
+  console.log('Optional preview snapping aligns neighbors, matches dimensions and preserves anchors, proportions and bounds')
+}
 // Reset positions retains the size and shape, with no preferred x/y.
 {
   const place=saved=>geometry.layout([{key:'a',windows:[record]}],saved,{},area,{edges:false}).cards['preview:a']

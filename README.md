@@ -101,11 +101,11 @@ collapses an explanation of its options.
 | Page | Controls |
 |---|---|
 | General | Display mode, workspace visibility, grouping, restore destination, Reset positions and Reset to defaults. |
-| Layout | Dock position, edge snapping, drag behavior, preview overlap and resizing. |
+| Layout | Dock position, preview monitor, snapping, drag behavior, preview overlap and resizing. |
 | Appearance | Icon size and shape, frames, opacity and animations. |
 | Previews | Hover thumbnails, floating preview updates and rendering support. |
 | Interaction | App input, focus, controls and fullscreen. Available in **Floating previews** mode. |
-| Shortcuts | Minimize, restore newest or oldest, and release preview focus. |
+| Shortcuts | Minimize, restore newest or oldest, search all stashed windows and release preview focus. |
 
 Settings apply immediately. For shortcuts, press Enter or choose **Apply**.
 **Reset positions** clears dock, icon and preview placement on all displays.
@@ -189,11 +189,18 @@ to take input again. Restoring the window also clears this option.
 | `floatingPreviewMonitor` | `focused` | Follow the focused monitor, use `output:DP-1` (replace DP-1 with a connected output name) to pin previews, or use `all` for one copy per monitor. Offline pins fall back to focus. |
 | `floatingPreviewSizing` | `free` | `free`: drag to resize; `preset`: scale dropdown |
 | `floatingPreviewScale` | `100` | Same nine percentage presets; 100% is 280 logical px wide, bounded by screen area |
-| `floatingPreviewUpdate` | `hover` | `still`: snapshot; `hover`: live on hover; `live`: always live |
+| `floatingPreviewUpdate` | `hover` | `still` for a snapshot, `hover` for live on hover, `adaptive` for automatic idle suspension, `live` for always live |
 | `floatingPreviewResizeRate` | `realtime` | `immediate`, `realtime` (Responsive), `balanced`, `efficient`, `release` (On release) |
 | `floatingPreviewTitles` / `floatingPreviewFrame` | `hidden` | `hidden`, `shown`; title/close strip and background/border |
 | `floatingPreviewLock` | `unlocked` | `unlocked`, `locked`; movement and resizing |
 | `floatingPreviewOverlap` | `prevent` | Choose **Allow** under **Layout → Preview overlap** to drag previews over one another. Click an exposed part to bring that preview to the front. |
+| `floatingPreviewSnap` | `off` | Enable **Layout → Snap previews** to align neighboring edges, leave an 8 px gap and match nearby widths or heights when resizing. Screen-edge placement is independent. |
+
+**Previews → Window updates → Adaptive** keeps changing windows live and stops
+copying a still view after about 0.8 seconds. The first new surface commit,
+hover or interaction resumes capture. Adaptive uses native preview support
+while visible. Switching modes restores your previous rendering support choice.
+If the bridge is unavailable, the preview continues with standard live capture.
 
 **Resize updates** controls how often a reshape drag asks the app to change its
 layout. **Immediate** sends the latest size as soon as the controller is free.
@@ -317,7 +324,7 @@ headers; after a compositor upgrade, restart the session to run the matching bui
 | `restoreOldestShortcut` | `SUPER + ALT + Z` |
 | `searchShortcut` | `SUPER + SHIFT + Z` |
 
-Type a chord such as `SUPER + SHIFT + Z` and press Enter to save it. Use **×**
+Type an unused chord and press Enter to save it. Use **×**
 to disable a shortcut or **↺** to reset it. An empty value also disables it.
 Duplicate or occupied chords are rejected. Restore actions follow visibility
 scope and the configured destination. Updates preserve saved shortcuts, including

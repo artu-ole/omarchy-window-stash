@@ -14,6 +14,7 @@ var groups = {
         {key: "staticDockLock", label: "Dock position", values: ["locked", "unlocked"], labels: ["Locked", "Unlocked"]},
         {key: "floatingDirection", label: "Unfold direction", values: ["vertical", "horizontal"], labels: ["Vertical", "Horizontal"]},
         {key: "floatingPlacement", label: "Placement after dragging", values: ["edges", "free"], labels: ["Snap to edges", "Free placement"]},
+        {key: "floatingPreviewSnap", label: "Snap previews", values: ["off", "on"], labels: ["Off", "On"]},
         {key: "floatingPreviewOverlap", label: "Preview overlap", values: ["prevent", "allow"], labels: ["Prevent", "Allow"]},
         {key: "floatingPreviewLock", label: "Preview placement", values: ["unlocked", "locked"], labels: ["Unlocked", "Locked"]},
         {key: "dragMotion", label: "Drag motion", values: ["physics", "direct"], labels: ["Physics", "Direct"]}
@@ -48,7 +49,7 @@ var groups = {
         {key: "previewTitles", label: "Preview titles", values: ["shown", "hidden"], labels: ["Shown", "Hidden"]}
     ],
     floatingUpdateRows: [
-        {key: "floatingPreviewUpdate", label: "Window updates", values: ["still", "hover", "live"], labels: ["Snapshot", "Live on hover", "Always live"]}
+        {key: "floatingPreviewUpdate", label: "Window updates", values: ["still", "hover", "adaptive", "live"], labels: ["Snapshot", "Live on hover", "Adaptive", "Always live"]}
     ],
     renderingRows: [
         {key: "livePreviewCompatibility", label: "Rendering support", values: ["standard", "enhanced"], labels: ["Standard", "Enhanced"]}

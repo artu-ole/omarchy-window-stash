@@ -46,7 +46,51 @@ function position(rect, area) {
   return {x:clamp(finite(rect.x,area.x),area.x,area.x+area.width-rect.width),
     y:clamp(finite(rect.y,area.y),area.y,area.y+area.height-rect.height)}
 }
-function resize(rect, record, area, dx, dy, corner, titles, frame, aspectOverride, freeAspect) {
+// The drag world already contains just the visible cards on this output.
+// Measure from the raw pointer target on every motion so leaving the small
+// attraction zone releases the edge immediately. Use the same gap as placement.
+function snapOffset(rect, key, bodies, edge) {
+  var x=null,y=null
+  function closer(best,delta) {
+    return Math.abs(delta)<=10 && (best===null || Math.abs(delta)<Math.abs(best)) ? delta : best
+  }
+  function axis(best,start,size,other,length,low,high) {
+    if(!edge || low) {
+      best=closer(best,other-start)
+      best=closer(best,Math.ceil(other+length+8)-start)
+    }
+    if(!edge || high) {
+      best=closer(best,other+length-start-size)
+      best=closer(best,Math.floor(other-8)-start-size)
+    }
+    if(edge && (low || high)) best=closer(best,low ? size-length : length-size)
+    return best
+  }
+  for(var name in bodies) {
+    var peer=bodies[name]
+    if(name===key || peer.moving || peer.held) continue
+    if(rect.x>peer.x+peer.width+32 || peer.x>rect.x+rect.width+32
+        || rect.y>peer.y+peer.height+32 || peer.y>rect.y+rect.height+32) continue
+    x=axis(x,rect.x,rect.width,peer.x,peer.width,edge && edge.includes("left"),edge && edge.includes("right"))
+    y=axis(y,rect.y,rect.height,peer.y,peer.height,edge && edge.includes("top"),edge && edge.includes("bottom"))
+  }
+  return {x:x,y:y}
+}
+function resize(rect, record, area, dx, dy, corner, titles, frame, aspectOverride, freeAspect, peers) {
+  var result=resizeBounds(rect,record,area,dx,dy,corner,titles,frame,aspectOverride,freeAspect)
+  if(!peers) return result
+  var offset=snapOffset(result,"",peers,corner)
+  if(offset.x===null && offset.y===null) return result
+  var x=(result.width-rect.width)*(corner.includes("left") ? -1 : 1)+(offset.x || 0)
+  var y=(result.height-rect.height)*(corner.includes("top") ? -1 : 1)+(offset.y || 0)
+  // A proportional corner has only one degree of freedom.
+  if(!freeAspect && corner.includes("-")) {
+    if(offset.y===null || (offset.x!==null && Math.abs(offset.x)<=Math.abs(offset.y))) y=0
+    else x=0
+  }
+  return resizeBounds(rect,record,area,x,y,corner,titles,frame,aspectOverride,freeAspect)
+}
+function resizeBounds(rect, record, area, dx, dy, corner, titles, frame, aspectOverride, freeAspect) {
   area=rectangle(area)
   if(corner==="left" || corner==="right" || corner==="top" || corner==="bottom")
     return reshape(rect,area,dx,dy,corner,titles,frame)
