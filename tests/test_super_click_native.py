@@ -109,7 +109,7 @@ auto g_pEventManager = std::make_unique<EventManager>();
 struct PressedKey { std::string keyName; };
 struct KeybindManager { std::vector<PressedKey> m_pressedKeys; };
 auto g_pKeybindManager = std::make_unique<KeybindManager>();
-struct Interaction { WP<Monitor> monitor; std::set<uint32_t> buttons; std::string owner="source",sceneOwner; uint64_t motionEvents=0; };
+struct Interaction { bool followPointer=false; WP<Monitor> monitor; std::set<uint32_t> buttons; std::string owner="source",sceneOwner; uint64_t motionEvents=0; };
 std::optional<Interaction> interaction;
 std::set<uint32_t> releasedButtons;
 std::set<uint32_t> managementButtons,ordinaryButtons;
@@ -119,7 +119,7 @@ bool cancellingDrag = false;
 bool protocolDragActive() { return false; }
 struct Target { std::optional<int> identity; int rect=0; };
 struct Point {SP<CWLSurfaceResource> surface;Vector2D local;};
-const Target* alwaysTarget(const Vector2D&,std::string&) {return nullptr;}
+const Target* updateHoverFocus(const Vector2D&,std::string&) {return nullptr;}
 void setAlwaysHover(const std::string&,const Target*) {}
 Point inputPoint(const Vector2D&,int,int) {return {};}
 void notifyAlways(const std::string&) {}

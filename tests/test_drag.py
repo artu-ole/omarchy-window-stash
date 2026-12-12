@@ -123,8 +123,14 @@ class DropValidationTests(unittest.TestCase):
         state=self.sync(always=True)
         self.assertEqual(state['sceneOwner'],self.keeper.owner)
         self.assertEqual(state['count'],1)
-        self.assertEqual(self.bridge.always,dict(keyboard=True,fps=30,fullscreen='desktop',
+        self.assertEqual(self.bridge.always,dict(keyboard=True,followPointer=False,fps=30,fullscreen='desktop',
                                                 exitShortcut=dict(modmask=12,key='Escape')))
+        self.stash.preferences['floatingPreviewKeyboardFocus']='hover'
+        self.sync(always=True)
+        self.assertTrue(self.bridge.always['followPointer'])
+        self.stash.preferences['floatingPreviewKeyboard']='mouse'
+        self.sync(always=True)
+        self.assertFalse(self.bridge.always['followPointer'])
         self.stash.preferences['floatingPreviewInteraction']='on'
         self.sync(always=True)
         self.assertIsNone(self.bridge.always)

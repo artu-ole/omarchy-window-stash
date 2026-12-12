@@ -82,9 +82,11 @@ class DragBridge(PreviewBridge):
         if always:
             binding = always['exitShortcut']
             chord = '{modmask='+lua(binding['modmask'])+',key='+lua(binding['key'])+'}' if binding else 'nil'
-            policy = (',always={keyboard='+lua(always['keyboard'])+',fps='+lua(always['fps'])
+            policy = (',always={keyboard='+lua(always['keyboard'])+',followPointer='+lua(always.get('followPointer', False))+',fps='+lua(always['fps'])
                       +',fullscreen='+lua(always['fullscreen'])+',exitShortcut='+chord+'}')
             capabilities = 'info.capabilities.alwaysInteractive==true'
+            if always.get('followPointer'):
+                capabilities += ' and info.capabilities.followPointerFocus==true'
             message = 'Reload preview support in Window Stash Settings to use Always interactive previews'
             if 'raiseAck' in always:
                 capabilities += ' and info.capabilities.previewStacking==true'
@@ -138,6 +140,7 @@ class DragKeeper:
             _, self.exit_binding = exit_shortcut(chord, self.stash.hypr.read('binds') if chord else [])
             self.exit_chord = chord
         return dict(keyboard=settings['floatingPreviewKeyboard'] == 'click',
+                    followPointer=settings['floatingPreviewKeyboard'] == 'click' and settings['floatingPreviewKeyboardFocus'] == 'hover',
                     fps=int(settings['floatingPreviewInteractionFps']),
                     fullscreen=settings['floatingPreviewFullscreen'], exitShortcut=self.exit_binding)
 
@@ -209,6 +212,7 @@ class DragKeeper:
                 self.finish_handoff(status, current, settings)
                 self.registered = current
                 status['sceneOwner'] = self.owner
+                status['followPointer'] = always['followPointer']
             else:
                 self.registered.clear()
         return dict(state='ready', count=sum(t['eligible'] for t in fresh), **status)

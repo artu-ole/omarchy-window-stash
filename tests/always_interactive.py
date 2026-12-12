@@ -10,7 +10,7 @@ from floating_previews import card, park, ready, seed
 from interactive_bridge import events, native_status, scroll, spawn_fixture
 from interactive_groups import click_source, close_expansion, expand
 from interactive_keyboard import key_count, source_geometry
-from interactive_previews import assert_source
+from interactive_previews import assert_source, source_click
 from live import command, configure, h, shell, wait
 from drag import DragBridge
 from native_session import NativeSession
@@ -146,7 +146,7 @@ def main():
     assert not command('list')['windows'], 'Always-interactive acceptance requires an empty disposable stash'
     with tempfile.TemporaryDirectory(prefix='stash-always-') as temporary, NativeSession() as session:
         for key, value in dict(presentation='previews', floatingPreviewInteraction='always',
-                               floatingPreviewKeyboard='click', floatingPreviewExitShortcut='CTRL + ALT + Escape',
+                               floatingPreviewKeyboard='click', floatingPreviewKeyboardFocus='click', floatingPreviewExitShortcut='CTRL + ALT + Escape',
                                floatingPreviewControls='hover', floatingPreviewUpdate='still', floatingPreviewInteractionResize='off',
                                floatingPreviewActivation='explicit', floatingPreviewSizing='free', floatingPreviewLock='unlocked',
                                floatingPreviewTitles='hidden', floatingPreviewFrame='hidden', floatingPlacement='free',
@@ -223,6 +223,49 @@ def main():
         for record, geometry in zip((a, b), hidden):
             assert_source(record, geometry)
         print('PASS implicit app grab across previews, outside-click routing and unchanged parked geometry', flush=True)
+
+        configure('floatingPreviewKeyboardFocus', 'hover')
+        wait(lambda: shell('status')['previewDrops']['status'].get('followPointer'), 'Follow-pointer policy did not reach the bridge')
+        assert not focused_previews(session), 'Outside click left keyboard focus in the stash'
+        session.move(*a_point)
+        wait(lambda: focused_previews(session) == [a['id']], 'Pointer entry did not grant keyboard focus to A')
+        session.keys('g')
+        wait(lambda: key_count(first_log, 'g') == 1, 'Typing after pointer entry did not reach A')
+        session.pointer.button(True)
+        try:
+            session.move(*b_point)
+            assert focused_previews(session) == [a['id']], 'Held app drag transferred keyboard focus to B'
+        finally:
+            session.pointer.button(False)
+        wait(lambda: focused_previews(session) == [b['id']], 'Releasing the drag over B did not switch keyboard focus')
+        session.keys('h')
+        wait(lambda: key_count(second_log, 'h') == 1, 'Hover focus transfer did not route typing into B')
+        width, height = hidden[1][2]
+        source_click(session, b, 400/width, 46/height)
+        popup = wait(lambda: (rows := events(second_log, 'popup-layout')) and rows[-1], 'GTK menu did not open under follow-pointer focus')
+        session.move(*a_point)
+        assert focused_previews(session) == [b['id']], 'An open app menu lost keyboard focus to a neighboring preview'
+        source_click(session, b, (popup['x']+popup['width']/2)/width, (popup['y']+popup['height']/2)/height)
+        wait(lambda: events(second_log, 'popup-choice'), 'Menu item did not receive its click under follow-pointer focus')
+        session.move(*b_point)
+        session.keys('p')
+        wait(lambda: key_count(second_log, 'p', 'root-key') == 1, 'Typing after menu selection remained on the dismissed popup')
+        session.keys('-M', 'ctrl', '-M', 'alt', '-k', 'Escape', '-m', 'alt', '-m', 'ctrl')
+        session.keys('k')
+        wait(lambda: key_count(public_log, 'k', 'root-key') == 1 and not focused_previews(session),
+             'Explicit release under a stationary pointer did not leave typing in the public app')
+        session.move(b_point[0]+1, b_point[1])
+        session.keys('i')
+        wait(lambda: key_count(public_log, 'i', 'root-key') == 1, 'Hover focus reacquired B after explicit release without leaving')
+        session.move(*a_point)
+        wait(lambda: focused_previews(session) == [a['id']], 'Re-entering A did not resume hover focus')
+        session.move(*outside)
+        session.keys('j')
+        wait(lambda: key_count(public_log, 'j', 'root-key') == 1 and not focused_previews(session), 'Leaving all previews retained typing')
+        assert key_count(first_log, 'j') == key_count(second_log, 'i') == 0
+        assert key_count(second_log, 'k') == 0
+        configure('floatingPreviewKeyboardFocus', 'click')
+        print('PASS follow-pointer keyboard ownership, held-drag protection, explicit release and ordinary focus recovery', flush=True)
 
         configure('grouping', 'app')
         a_presses, b_presses = count(first_log, 'press'), count(second_log, 'press')

@@ -180,16 +180,19 @@ click. Existing installations retain their click behavior.
 |---|---|---|
 | `floatingPreviewInteraction` | `off` | `off`, `on` (Manual), `always` |
 | `floatingPreviewActivation` | `explicit` | For a passive preview, `explicit` restores, `ignore` does nothing, and `click` starts Manual interaction. Always sends clicks to the app. |
-| `floatingPreviewKeyboard` | `mouse` | `mouse`: pointer only; `click`: mouse and click-to-focus keyboard |
+| `floatingPreviewKeyboard` | `mouse` | `mouse` enables pointer input only. `click` enables mouse and keyboard input. |
+| `floatingPreviewKeyboardFocus` | `click` | In **Always** with **Mouse and keyboard**, choose **On click** or **Follow pointer** to decide which preview receives typing and app shortcuts. |
 | `floatingPreviewFullscreen` | `preview` | `preview`: fullscreen inside miniature; `desktop`: restore for fullscreen |
 | `floatingPreviewInteractionFps` | `60` | `30`, `60`; active rendering limit |
 | `floatingPreviewControls` | `hover` | `hover`, `always`; controls appear on hover or stay visible. A Manual session keeps them visible |
 | `floatingPreviewInteractionResize` | `off` | `off`, `on`; resize handles during interaction |
 | `floatingPreviewExitShortcut` | `CTRL + ALT + Escape` | Session-only exit chord; empty disables; occupied bindings rejected |
 
-With keyboard input enabled, click a preview to type into it. Hovering or
-scrolling another preview leaves typing in the focused app. A held drag stays
-with its source through release. The active preview renders live. Idle previews
+An accent-colored edge marks the preview receiving keyboard input. **On click**
+keeps typing in that window while you scroll another preview. **Follow pointer**
+sends keys to the preview under the pointer and releases focus when you leave.
+Hovering and scrolling preserve the stacking order. A held drag stays with its
+source through release. The active preview renders live. Idle previews
 follow the saved update policy. Selection, clipboard, app shortcuts and browser
 tabs work inside the miniature.
 With the default fullscreen policy, a video's fullscreen button, F11 or Super+F
@@ -205,7 +208,8 @@ Flea and Brave; applications decide which files and drop actions they accept.
 Restore XWayland windows to receive file drops.
 
 An outside click or the exit shortcut releases app focus. In Manual, **Stop**
-also ends the session. In Always, the next content click works immediately.
+also ends the session. In Always, click to interact again. With **Follow pointer**,
+leaving and re-entering the preview also resumes keyboard input.
 Super+left drag moves the miniature and Super+right drag resizes it, including
 with resize handles hidden. Unmodified content drags stay available to the app.
 Modal dialogs, overflowing popups and external activation/window-management requests

@@ -474,6 +474,7 @@ PanelWindow {
       && (modelData.key!=="floatingPreviewScale" || surface.config.floatingPreviewSizing==="preset")
       && (modelData.key!=="floatingPreviewResizeRate" || surface.config.floatingPreviewSizing!=="preset")
       && (modelData.key!=="floatingPreviewActivation" || surface.config.floatingPreviewInteraction!=="always")
+      && (modelData.key!=="floatingPreviewKeyboardFocus" || (surface.config.floatingPreviewInteraction==="always" && surface.config.floatingPreviewKeyboard==="click"))
       && (["floatingPreviewKeyboard","floatingPreviewInteractionFps","floatingPreviewControls","floatingPreviewFullscreen","floatingPreviewInteractionResize"].indexOf(modelData.key)<0 || surface.config.floatingPreviewInteraction!=="off")
     Layout.fillWidth:true; Layout.minimumWidth:0
     columns:width<Style.space(400) ? 1 : 2
@@ -1389,6 +1390,7 @@ PanelWindow {
               {key:"floatingPreviewInteraction",label:"Preview interaction",values:["off","on","always"],labels:["Off","Manual","Always"],section:"interaction"},
               {key:"floatingPreviewActivation",label:"Click on a passive preview",values:["explicit","ignore","click"],labels:["Restore window","Do nothing","Start interacting"],section:"interaction"},
               {key:"floatingPreviewKeyboard",label:"Application input",values:["mouse","click"],labels:["Mouse only","Mouse and keyboard"],section:"interaction"},
+              {key:"floatingPreviewKeyboardFocus",label:"Keyboard focus",values:["click","hover"],labels:["On click","Follow pointer"],section:"interaction"},
               {key:"floatingPreviewInteractionResize",label:"Resize handles during interaction",values:["off","on"],labels:["Off","On"],section:"interaction"},
               {key:"floatingPreviewFullscreen",label:"Fullscreen",values:["preview","desktop"],labels:["Inside preview","On desktop"],section:"interaction"},
               {key:"floatingPreviewInteractionFps",label:"Active frame rate",values:["30","60"],labels:["Up to 30 FPS","Up to 60 FPS"],section:"interaction"},

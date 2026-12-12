@@ -313,7 +313,15 @@ def interaction_controls(session):
     dropdown(session, 'floatingPreviewInteraction', 'always')
     assert not choice(session, 'floatingPreviewActivation')['visible'], 'Always exposes a conflicting passive click policy'
     assert choice(session, 'floatingPreviewKeyboard')['visible'], 'Always hides keyboard input policy'
+    dropdown(session, 'floatingPreviewKeyboard', 'click')
+    dropdown(session, 'floatingPreviewKeyboardFocus', 'hover')
+    reached.add('floatingPreviewKeyboardFocus')
+    configure('floatingPreviewKeyboardFocus', original['floatingPreviewKeyboardFocus'])
+    configure('floatingPreviewKeyboard', 'mouse')
+    assert not choice(session, 'floatingPreviewKeyboardFocus')['visible'], 'Pointer-only input exposes keyboard focus options'
+    configure('floatingPreviewKeyboard', original['floatingPreviewKeyboard'])
     dropdown(session, 'floatingPreviewInteraction', 'on')
+    assert not choice(session, 'floatingPreviewKeyboardFocus')['visible'], 'Manual mode exposes automatic focus options'
     assert choice(session, 'floatingPreviewActivation')['value'] == 'ignore', 'Changing interaction modes lost the passive click preference'
     configure('floatingPreviewActivation', original['floatingPreviewActivation'])
     reached.add('floatingPreviewInteraction')
