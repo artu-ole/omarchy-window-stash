@@ -85,7 +85,7 @@ class DragBridge(PreviewBridge):
         flags = ['dragActive']
         if always:
             numbers.append('alwaysRevision')
-            strings.extend(('activeId', 'hoverId', 'handoffId', 'handoffOwner', 'handoffMonitor', 'handoffReason'))
+            strings.extend(('activeId', 'hoverId', 'keyboardMonitor', 'handoffId', 'handoffOwner', 'handoffMonitor', 'handoffReason'))
             flags.append('desktopFullscreenPending')
         fields = {name: 'tostring(tonumber(result.'+name+') or 0)' for name in numbers}
         fields.update({name: 'quote(result.'+name+')' for name in strings})

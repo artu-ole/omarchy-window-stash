@@ -215,6 +215,7 @@ Item {
     return values.slice(-128).map(function(value,index) {return Object.assign({},value,{order:index})})
   }
   readonly property string alwaysPreviewActiveId:previewDrops.activeId
+  readonly property string alwaysPreviewKeyboardMonitor:previewDrops.keyboardMonitor
   readonly property string alwaysPreviewHoverId:previewDrops.hoverId
   readonly property string previewSceneError:previewDrops.error
   readonly property var previewDropFeedbackIds:previewDrops.feedbackIds

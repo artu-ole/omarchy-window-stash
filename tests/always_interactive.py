@@ -40,6 +40,11 @@ def scene_ready(records):
     return scene['status'].get('sceneOwner') and all(record['id'] in ids for record in records)
 
 
+def focused_previews(session):
+    view = session.surface()['floatingPreviews']
+    return [card['recordId'] for card in view['cards'] + view['tiles'] if card['interaction']['keyboardFocused']]
+
+
 def check_stale_scene(session, records, logs):
     a, b = records
     windows = {w['id']: w for w in preview_records(records, h.read('clients'), [a['id'], b['id']])}
@@ -108,14 +113,17 @@ def main():
         session.keys('b')
         wait(lambda: key_count(first_log, 'b') == 1, 'Hovering or scrolling B stole typing from A')
         assert key_count(second_log, 'b') == 0
+        wait(lambda: focused_previews(session) == [a['id']], 'Hovering B moved the keyboard focus indicator off A')
         click(session, b_point)
         session.keys('c')
         wait(lambda: key_count(second_log, 'c') == 1, 'Clicking B did not transfer typing to B')
         assert key_count(first_log, 'c') == 0
+        wait(lambda: focused_previews(session) == [b['id']], 'Keyboard focus indicator did not follow typing into B')
         escapes = key_count(second_log, 'Escape')
         session.keys('-M', 'ctrl', '-M', 'alt', '-k', 'Escape', '-m', 'alt', '-m', 'ctrl')
         session.keys('d')
         wait(lambda: key_count(public_log, 'd') == 1, 'Exiting preview focus did not return typing to the ordinary window')
+        wait(lambda: not focused_previews(session), 'Exiting keyboard interaction left the focus indicator visible')
         assert key_count(second_log, 'd') == 0 and key_count(second_log, 'Escape') == escapes
         print('PASS first-click delivery, hover/scroll routing, independent keyboard focus and configurable exit', flush=True)
 
@@ -155,6 +163,7 @@ def main():
         click_source(session, b)
         session.keys('f')
         wait(lambda: key_count(second_log, 'f') == 1, 'Typing into the selected group tile did not reach B')
+        wait(lambda: focused_previews(session) == [b['id']], 'The group did not identify the exact tile receiving keys')
         assert count(first_log, 'press') == a_presses and key_count(first_log, 'f') == 0
         assert count(second_log, 'press') == b_presses+1
         close_expansion(session)

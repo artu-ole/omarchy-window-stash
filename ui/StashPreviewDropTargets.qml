@@ -21,6 +21,7 @@ Item {
   property string sceneOwner:""
   property string activeId:""
   property string hoverId:""
+  property string keyboardMonitor:""
   property real alwaysRevision:-1
   onAlwaysChanged:clearAlways()
   property string targetId:""
@@ -38,7 +39,7 @@ Item {
     } else startDelay.restart()
   }
   onRequestStampChanged: {
-    if(activeId && !eligible(activeId)) activeId=""
+    if(activeId && !eligible(activeId)) {activeId="";keyboardMonitor=""}
     if(hoverId && !eligible(hoverId)) hoverId=""
     if(targetId && !eligible(targetId)) targetId=""
     if(lastTargetId && !eligible(lastTargetId)) lastTargetId=""
@@ -60,7 +61,7 @@ Item {
     if(value.state!=="ready") clearAlways()
     if(always && value.state==="ready" && typeof value.sceneOwner==="string" && /^[0-9a-f]{32}$/.test(value.sceneOwner)) {
       if(sceneOwner!==value.sceneOwner) {clearAlways();sceneOwner=value.sceneOwner}
-      updateAlways(value.sceneOwner,value.alwaysRevision,value.activeId,value.hoverId)
+      updateAlways(value.sceneOwner,value.alwaysRevision,value.activeId,value.hoverId,value.keyboardMonitor || "")
     }
     if(value.state==="unavailable") clearFeedback()
     if(value.state==="ready" && Number.isSafeInteger(value.targetRevision) && value.targetRevision>eventRevision) {
@@ -75,13 +76,14 @@ Item {
     }
   }
   function eligible(id) {return typeof id==="string" && !!id && targets.some(function(target) {return target.eligible===true && target.id===id})}
-  function clearAlways() {sceneOwner="";alwaysRevision=-1;activeId="";hoverId=""}
-  function updateAlways(owner,revision,active,hovered) {
+  function clearAlways() {sceneOwner="";alwaysRevision=-1;activeId="";hoverId="";keyboardMonitor=""}
+  function updateAlways(owner,revision,active,hovered,monitor) {
     if(!always || !sceneOwner || owner!==sceneOwner || !Number.isSafeInteger(revision) || revision<0
-        || revision<alwaysRevision || typeof active!=="string" || typeof hovered!=="string") return false
+        || revision<alwaysRevision || typeof active!=="string" || typeof hovered!=="string" || typeof monitor!=="string") return false
     alwaysRevision=revision
     activeId=eligible(active) ? active : ""
     hoverId=eligible(hovered) ? hovered : ""
+    keyboardMonitor=activeId ? monitor : ""
     return true
   }
   function clearFeedback() {clearAlways();targetId="";lastTargetId="";postDropId="";postDropGrace.stop()}
@@ -89,7 +91,7 @@ Item {
   function nativeEvent(name,data) {
     if(name==="window-stash-always" && always) {
       var state=String(data || "").split(",")
-      return state.length===4 && /^\d+$/.test(state[1]) && updateAlways(state[0],Number(state[1]),state[2],state[3])
+      return state.length>=4 && /^\d+$/.test(state[1]) && updateAlways(state[0],Number(state[1]),state[2],state[3],state.slice(4).join(","))
     }
     if(name!=="window-stash-drag-target" || !wanted) return false
     var parts=String(data || "").split(",")

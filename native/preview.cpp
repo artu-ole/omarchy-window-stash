@@ -931,12 +931,20 @@ void postPreviewEvent(const std::string& name, const std::string& data) {
         socket->postEvent({name, data});
 }
 
+std::string alwaysKeyboardMonitor(const std::string& owner) {
+    if (!interaction || interaction->sceneOwner.empty()
+        || (!owner.empty() && interaction->sceneOwner != owner) || !keyboardWindow())
+        return {};
+    const auto monitor = interaction->monitor.lock();
+    return monitor ? monitor->m_name : "";
+}
+
 void notifyAlways(const std::string& owner) {
     if (owner.empty())
         return;
     const auto activeId = interaction && interaction->sceneOwner == owner ? interaction->identity.id : "";
     const auto hoverId = alwaysHover && alwaysHover->owner == owner ? alwaysHover->identity.id : "";
-    postPreviewEvent("window-stash-always", owner + "," + std::to_string(++alwaysRevision) + "," + activeId + "," + hoverId);
+    postPreviewEvent("window-stash-always", owner + "," + std::to_string(++alwaysRevision) + "," + activeId + "," + hoverId + "," + alwaysKeyboardMonitor(owner));
 }
 
 bool keybindEvent(CKeybindManager* manager, std::any data, SP<IKeyboard> keyboard) {
@@ -993,8 +1001,11 @@ void acquireKeyboard() {
         g_pXWaylandManager->activateSurface(previous->wlSurface()->resource(), false);
     Desktop::focusState()->rawSurfaceFocus(root, window);
     changingKeyboardFocus = false;
-    if (currentOwner(owner) && g_pSeatManager->m_state.keyboardFocus != root)
-        interaction->keyboardFocused = false;
+    if (currentOwner(owner)) {
+        if (g_pSeatManager->m_state.keyboardFocus != root)
+            interaction->keyboardFocused = false;
+        notifyAlways(interaction->sceneOwner);
+    }
 }
 
 void restoreKeyboard(Interaction& previous, bool refocus) {
@@ -1059,6 +1070,7 @@ void keyboardFocusChanged() {
     // An external focus change owns the seat now. It already received Wayland's
     // enter/held-key state; keep normal release bookkeeping for that transition.
     interaction->keyboardFocused = false;
+    notifyAlways(interaction->sceneOwner);
     interaction->keys.clear();
     if (root)
         g_pXWaylandManager->activateSurface(root, false);
@@ -2884,6 +2896,7 @@ void dragStatus(lua_State* state, const std::string& owner = "") {
     field(state, "alwaysRevision", alwaysRevision);
     field(state, "activeId", interaction && !interaction->sceneOwner.empty()
         && (owner.empty() || interaction->sceneOwner == owner) ? interaction->identity.id : "");
+    field(state, "keyboardMonitor", alwaysKeyboardMonitor(owner));
     field(state, "hoverId", alwaysHover && (owner.empty() || alwaysHover->owner == owner) ? alwaysHover->identity.id : "");
     const auto handoff = std::find_if(endedInteractions.begin(), endedInteractions.end(), [&](const auto& ended) {
         return (owner.empty() || ended.sceneOwner == owner) && pendingAlwaysHandoff(ended);

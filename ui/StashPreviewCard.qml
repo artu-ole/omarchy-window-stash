@@ -87,6 +87,8 @@ Item {
   readonly property bool interactionFullyVisible:visibleForInteraction(interactionGeometryRevision)
   readonly property bool alwaysHovered:config.floatingPreviewInteraction==="always" && !!displayRecord && stash.alwaysPreviewHoverId===displayRecord.id
   readonly property bool alwaysFocused:config.floatingPreviewInteraction==="always" && !!displayRecord && stash.alwaysPreviewActiveId===displayRecord.id
+  readonly property bool keyboardFocused:alwaysInteraction && alwaysFocused && captureAllowed && interactive && !retiring
+    && config.floatingPreviewKeyboard==="click" && stash.alwaysPreviewKeyboardMonitor===screenName
   readonly property bool nativeHovered:alwaysHovered || (interactionRequested && stash.pointerKnown && Geometry.contains(nativeImageRect(),stash.pointerPosition.x,stash.pointerPosition.y))
   readonly property bool hovered:hover.hovered || pointer.containsMouse || nativeHovered
   readonly property bool live:alwaysHovered || alwaysFocused || interactionBusy || resizeResumePending || (sourceResizeActive && config.floatingPreviewResizeRate!=="release")
@@ -462,7 +464,7 @@ Item {
       locked:config.floatingPreviewLock==="locked",resizable:canResize,closeRect:rectOf(closeButton),closeVisible:closeButton.visible,
       interaction:{enabled:interactionEnabled,requested:interactionRequested,queued:interactionQueued,busy:interactionBusy,active:interactionActive,fullyVisible:interactionFullyVisible,
         resizeResumePending:resizeResumePending,resizeWaitingRelease:resizeResumePending && resizePhysicalReleased,
-        interactEnabled:interactButton.enabled,
+        interactEnabled:interactButton.enabled,keyboardFocused:keyboardFocusEdge.visible,
         imageRect:nativeImageRect(),excludeRects:nativeExcludeRects(),controlsVisible:interactionBar.visible,
         controlsOutside:controlsOutside,controlsRect:rectOf(interactionBar),
         interactRect:rectOf(interactButton),restoreRect:rectOf(restoreButton),manageRect:rectOf(manageButton)}}
@@ -494,6 +496,14 @@ Item {
     animations:card.animations;animationSpeed:card.animationSpeed
     onSourceSizeChanged: {sourceObservation.restart();interactionGeometry.restart();geometryFrameCheck.restart()}
     onHasContentChanged: {sourceObservation.restart();interactionGeometry.restart();geometryFrameCheck.restart()}
+  }
+  Rectangle {
+    id:keyboardFocusEdge
+    anchors.fill:thumbnail
+    visible:card.keyboardFocused
+    color:"transparent"
+    border.color:Commons.Color.accent
+    border.width:Math.max(1,Style.normalBorderWidth)
   }
   Timer {id:sourceObservation;interval:0;onTriggered:card.observeSourceAspect()}
   Timer {id:interactionGeometry;interval:0;onTriggered:card.syncNativeInteraction()}

@@ -48,6 +48,9 @@ ShellRoot {
     id:fake
     property var pendingCloseIds:({})
     property var saved:({})
+    property string alwaysPreviewActiveId:""
+    property string alwaysPreviewHoverId:""
+    property string alwaysPreviewKeyboardMonitor:""
     property var previewInteractionRequest:null
     property var previewInteractionPendingRequest:null
     property bool previewInteractionStopping:false
@@ -145,6 +148,17 @@ ShellRoot {
           fake.lifecycleReady=true
           check(restore.visible && !interact.visible && !one().canResize && one().canShortcutResize,
             "Always controls or hidden-handle resize policy is wrong")
+          fake.alwaysPreviewHoverId="first"
+          check(!one().details().interaction.keyboardFocused,"Hover alone displayed keyboard focus")
+          fake.alwaysPreviewActiveId="first";fake.alwaysPreviewKeyboardMonitor="test"
+          check(!one().details().interaction.keyboardFocused,"A pointer-only preview displayed keyboard focus")
+          setting("floatingPreviewKeyboard","click")
+          check(one().details().interaction.keyboardFocused,"Borderless keyboard-focused preview had no focus cue")
+          fake.alwaysPreviewKeyboardMonitor="other"
+          check(!one().details().interaction.keyboardFocused,"A replica on another monitor claimed keyboard focus")
+          fake.alwaysPreviewKeyboardMonitor="test";fake.alwaysPreviewActiveId=""
+          check(!one().details().interaction.keyboardFocused,"Focus cue outlived native ownership")
+          fake.alwaysPreviewHoverId="";fake.alwaysPreviewKeyboardMonitor="";setting("floatingPreviewKeyboard","mouse")
           setting("floatingPreviewInteractionResize","on")
           check(one().canResize,"Always ignored enabled resize handles")
           setting("floatingPreviewInteractionResize","off")
@@ -234,6 +248,12 @@ ShellRoot {
         } else if(root.phase===7) {
           check(previews.expanded && previews.tileList().length===2,"Interactive app group did not expand to exact windows")
           var tile=previews.tileList().find(function(item) {return item.record.id==="second"})
+          setting("floatingPreviewKeyboard","click")
+          fake.alwaysPreviewActiveId="first";fake.alwaysPreviewKeyboardMonitor="test"
+          check(!one().details().interaction.keyboardFocused,"Group cover claimed the first tile's keyboard focus")
+          check(previews.tileList().filter(function(t) {return t.details().interaction.keyboardFocused}).map(function(t) {return t.record.id}).join()==="first",
+            "Keyboard focus cue did not identify the exact grouped window")
+          fake.alwaysPreviewActiveId="";fake.alwaysPreviewKeyboardMonitor="";setting("floatingPreviewKeyboard","mouse")
           fake.restored="";tile.activatePrimary()
           check(fake.restored==="" && !tile.beginNativeInteraction(),"Always group tile restored or armed a manual lease")
           setting("floatingPreviewInteraction","on");setting("floatingPreviewActivation","click")
