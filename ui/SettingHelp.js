@@ -49,7 +49,7 @@ var descriptions = {
   floatingPreviewInteractionResize: "On keeps the edge and corner resize handles available while you use the app. Off hides them. Super+right drag can still resize an unlocked preview with direct resizing enabled.",
   floatingPreviewFullscreen: "Inside preview fills the miniature when the app enters fullscreen, useful for videos. On desktop restores the window and makes it fullscreen on the monitor.",
   floatingPreviewInteractionFps: "Match monitor follows the refresh rate of the screen showing the preview. Choose 30 or 60 FPS to limit extra frame requests on fast screens. Uncapped follows compositor frames as they arrive.",
-  floatingPreviewControls: "On hover reveals the window controls when you point at a preview. Always shown keeps them visible. An active Manual session keeps its controls visible either way.",
+  floatingPreviewControls: "Show the toolbar on hover or keep it visible. It stays visible during a Manual session. Drag any toolbar button to move an unlocked preview.",
 
   minimizeShortcut: "Stash the focused window. Over a floating preview, this shortcut folds the miniature into an icon.",
   restoreLastShortcut: "Restore the most recently stashed window in the current visibility scope. If it’s folded into an icon, the first press unfolds the preview.",

@@ -67,6 +67,7 @@ migrate automatically, preserving customized files and backing up legacy integra
 | Right-click | Window/app menu, Settings, recovery and Close all. During interaction, use **Manage**. |
 | Middle-click / title × | Close represented stashed windows; title × requires titles enabled. Interactive content receives application input. |
 | Drag | Move floating items or an unlocked static dock. Preview sides change proportions; corners scale proportionally; Super+corners reshape freely. |
+| Left-drag the preview toolbar | Move an unlocked preview from anywhere on the toolbar, including its buttons. A click still runs the button's action. |
 | Super+left drag preview | Move an unlocked preview in Manual or Always mode. A stationary Super+left click activates a Manual preview. |
 | Super+right drag preview | Resize freely from anywhere on the preview, using the starting quadrant as the dragged corner. |
 | Super+scroll over preview | Scroll up to enlarge the app content or down to fit more inside the same frame. |
@@ -238,8 +239,9 @@ Restore XWayland windows to receive file drops.
 An outside click or the exit shortcut releases app focus. In Manual, **Stop**
 also ends the session. In Always, click to interact again. With **Follow pointer**,
 leaving and re-entering the preview also resumes keyboard input.
-Super+left drag moves the miniature and Super+right drag resizes it, including
-with resize handles hidden. Unmodified content drags stay available to the app.
+Drag any toolbar button with the left mouse button to move the preview without a
+keyboard. You can also use Super+left drag on the preview. Super+right drag
+resizes it even with resize handles hidden. Unmodified content drags stay available to the app.
 Wayland app menus can flip or slide to fit inside the preview. Menus that still
 cannot fit, modal dialogs and external activation/window-management requests
 restore the full window. Pointer-locked apps and

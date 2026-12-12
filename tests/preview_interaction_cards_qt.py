@@ -37,6 +37,7 @@ Item {
     (folder/'shell.qml').write_text('''pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Window
+import QtTest
 import Quickshell
 import "ui"
 import "ui/PreviewInteraction.js" as Interaction
@@ -97,6 +98,7 @@ ShellRoot {
   }
   Window {
     id:window;width:1280;height:800;visible:true
+    TestEvent {id:events}
     StashFloatingPreviews {
       id:previews;stash:fake
       config:({presentation:"previews",animations:"off",floatingPlacement:"free",dragMotion:"physics",floatingPreviewSizing:"free",floatingPreviewScale:"100",floatingPreviewUpdate:"still",floatingPreviewTitles:"hidden",floatingPreviewFrame:"hidden",floatingPreviewLock:"unlocked",floatingPreviewInteraction:"on",floatingPreviewActivation:"explicit",floatingPreviewKeyboard:"mouse",floatingPreviewInteractionFps:"60",floatingPreviewControls:"always"})
@@ -108,6 +110,28 @@ ShellRoot {
   function check(value,message) {if(!value) throw new Error(message)}
   function near(actual,expected,message) {check(Math.abs(actual-expected)<.1,message+": "+actual+" vs "+expected)}
   function one() {return previews.cardList()[0]}
+  function dragToolbar(button,mode) {
+    const locked=mode==="locked"
+    const rect=one().details().interaction[button+"Rect"],surface=window.contentItem
+    const x=Math.round(rect.x+rect.width/2),y=Math.round(rect.y+rect.height/2)
+    const left=one().x,top=one().y,dx=left>400 ? -64 : 64,dy=top>300 ? -24 : 24
+    events.mousePress(surface,x,y,Qt.LeftButton,Qt.NoModifier,0)
+    events.mouseMove(surface,x+3,y+1,0,Qt.LeftButton,Qt.NoModifier)
+    check(!one().held,"Pointer jitter started a toolbar drag")
+    events.mouseMove(surface,x+dx/2,y+dy/2,0,Qt.LeftButton,Qt.NoModifier)
+    check(one().held===!locked,"Toolbar grab ignored placement policy on "+button)
+    if(!locked) near(one().x,left+dx/2,"Toolbar drag skipped the first move")
+    events.mouseMove(surface,x+dx,y+dy,0,Qt.LeftButton,Qt.NoModifier)
+    near(one().x,left+(locked ? 0 : dx),"Toolbar drag lost its horizontal grab point")
+    near(one().y,top+(locked ? 0 : dy),"Toolbar drag lost its vertical grab point")
+    if(mode==="cancel") {
+      setting("floatingPreviewLock","locked")
+      check(!one().held,"Locking during a toolbar drag left the preview held")
+      setting("floatingPreviewLock","unlocked")
+    }
+    events.mouseRelease(surface,x+dx,y+dy,Qt.LeftButton,Qt.NoModifier,0)
+    check(!one().held && !fake.restored && !fake.contextOpened,"Toolbar drag clicked a button or stayed held")
+  }
   function image(card) {return card.children.find(function(item) {return item.objectName==="floating-preview-source"})}
   function find(item,name) {
     if(item.objectName===name) return item
@@ -165,7 +189,11 @@ ShellRoot {
           check(one().canResize,"Always ignored enabled resize handles")
           setting("floatingPreviewInteractionResize","off")
           var manage=find(window.contentItem,"floating-preview-manage")
-          manage.clicked()
+          setting("floatingPreviewLock","locked")
+          dragToolbar("manage","locked")
+          setting("floatingPreviewLock","unlocked")
+          dragToolbar("restore")
+          events.mouseClick(manage,12,12,Qt.LeftButton,Qt.NoModifier,0)
           check(fake.contextOpened===1,"Always Manage did not open window actions")
           fake.contextOpened=0;restore.clicked()
           check(fake.restored==="first","Always explicit Restore did not restore")
@@ -212,6 +240,9 @@ ShellRoot {
           check(!one().beginResizeGesture("right",false),"A disabled active handle accepted resizing")
           setting("floatingPreviewInteractionResize","on");one().syncNativeInteraction()
           check(one().canResize && one().nativeExcludeRects().length===9,"Re-enabling active handles lost their protected input bounds")
+          dragToolbar("interact")
+          dragToolbar("manage","cancel")
+          check(one().interactionActive,"Dragging a control ended the Manual session")
           var count=fake.begun;one().activatePrimary();check(fake.begun===count,"Clicking active content rearmed the native owner")
           image(one()).sourceSize=Qt.size(1200,600)
         } else if(root.phase===2) {

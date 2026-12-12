@@ -99,7 +99,9 @@ Item {
   readonly property bool live:alwaysHovered || alwaysFocused || interactionBusy || resizeResumePending || zoomPending || (sourceResizeActive && config.floatingPreviewResizeRate!=="release")
     || (displayRecord && Array.isArray(stash.previewDropFeedbackIds) && stash.previewDropFeedbackIds.indexOf(displayRecord.id)>=0)
     || (config.floatingPreviewUpdate || "hover")==="live" || ((config.floatingPreviewUpdate || "hover")==="hover" && hovered)
-  readonly property bool canMove:interactive && movable && config.floatingPreviewLock!=="locked" && !retiring && !interactionBusy && !resizeResumePending
+  readonly property bool moveAvailable:interactive && movable && config.floatingPreviewLock!=="locked" && !retiring && !resizeResumePending
+    && (!interactionBusy || interactionActive)
+  readonly property bool canMove:moveAvailable && !interactionBusy
   readonly property bool resizeAvailable:interactive && resizable && config.floatingPreviewSizing!=="preset" && config.floatingPreviewLock!=="locked" && !retiring
   readonly property bool canResize:resizeAvailable && (!alwaysInteraction || resizeDuringInteraction) && (!interactionBusy || (resizeDuringInteraction
     && ((interactionActive && stash.previewInteractiveResizeReady===true) || (resizeResumePending && interactionOwned))))
@@ -180,7 +182,7 @@ Item {
     geometryReleased();interactionGeometry.restart();resizeTransactionDelay.restart()
   }
   onInteractionClipRectChanged:invalidateInteractionGeometry()
-  onCanMoveChanged:if (!canMove && (held || moving)) cancelInteraction()
+  onMoveAvailableChanged:if (!moveAvailable && (held || moving)) cancelInteraction()
   onCanResizeChanged:interactionGeometry.restart()
   onResizeGestureAllowedChanged:if (!resizeGestureAllowed && resizing) cancelInteraction()
   Behavior on presence { NumberAnimation { duration:card.retiring ? Motion.exit(card.animations,card.animationSpeed) : Motion.enter(card.animations,card.animationSpeed);easing.type:Easing.OutCubic } }
@@ -363,7 +365,7 @@ Item {
     if(!Interaction.validRect(bounds)) return null
     // Keep an existing keyboard owner valid during a position-only move.
     // The full-image exclusion blocks pointer input and drops until it settles.
-    var positionChanging=alwaysInteraction && shortcutMoving
+    var positionChanging=alwaysInteraction && (shortcutMoving || held)
     var ready=interactionEnabled && lifecycleAvailable && geometryReady && !!displayRecord && group.windows.length===1
       && displayRecord.phase==="stashed" && displayRecord.previewFolded!==true
       && !(stash.pendingCloseIds && stash.pendingCloseIds[displayRecord.id])
@@ -413,7 +415,7 @@ Item {
     return (y<bounds.y+bounds.height/2 ? "top" : "bottom")+"-"+(x<bounds.x+bounds.width/2 ? "left" : "right")
   }
   function shortcutMoveReady() {
-    return movable && config.floatingPreviewLock!=="locked" && interactionReady(true,true)
+    return moveAvailable && interactionReady(true,true)
   }
   function shortcutIdentity() {
     return JSON.stringify({key:key,tile:expandedTile,windows:group.windows.map(function(window) {
@@ -706,7 +708,34 @@ Item {
     onVisibleChanged: {card.inputChanged();interactionGeometry.restart()}
     onWidthChanged:interactionGeometry.restart()
     onHeightChanged:interactionGeometry.restart()
-    MouseArea {anchors.fill:parent;acceptedButtons:Qt.AllButtons}
+    // Take the grab from a button only after the pointer crosses the drag threshold.
+    DragHandler {
+      target:null
+      acceptedButtons:Qt.LeftButton
+      dragThreshold:6
+      enabled:card.moveAvailable && !card.resizing
+      property point origin
+      onGrabChanged:function(transition,point) {
+        if(transition===PointerDevice.GrabExclusive) {
+          origin=Qt.point(card.x,card.y)
+          card.raiseRequested()
+          card.movePressed()
+          // activeTranslation only updates on the next motion event.
+          card.moveRequested(origin.x+point.scenePosition.x-point.scenePressPosition.x,
+                             origin.y+point.scenePosition.y-point.scenePressPosition.y)
+        } else if(transition===PointerDevice.UngrabExclusive) card.moveReleased()
+        else if(transition===PointerDevice.CancelGrabExclusive) card.moveCanceled()
+      }
+      onActiveTranslationChanged:if(active && card.held)
+        card.moveRequested(origin.x+activeTranslation.x,origin.y+activeTranslation.y)
+    }
+    MouseArea {
+      anchors.fill:parent;acceptedButtons:Qt.AllButtons
+      // Keep button tooltips out of the way while the toolbar follows the pointer.
+      z:card.held ? 1 : 0
+      hoverEnabled:card.held
+      cursorShape:card.held ? Qt.ClosedHandCursor : Qt.ArrowCursor
+    }
     StashActionButton {
       id:interactButton
       objectName:"floating-preview-interact"
