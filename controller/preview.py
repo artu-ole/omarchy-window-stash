@@ -91,6 +91,7 @@ class PreviewBridge:
                       '1.30.0': tuple('1.29.'+str(minor) for minor in range(1, 10)),
                       '1.31.0': (*('1.29.'+str(minor) for minor in range(1, 10)), '1.30.0'),
                       '1.31.1': (*('1.29.'+str(minor) for minor in range(1, 10)), '1.30.0', '1.31.0')}
+        compatible['1.32.0'] = (*compatible['1.31.1'], '1.31.1')
         versions.extend(compatible.get(self.version, ()))
         self.probe = PROBE + 'if not (' + ' or '.join('info.version == '+lua(value) for value in versions) + ") then error('" + RESTART_REQUIRED + "') end\n"
         self.ready = False

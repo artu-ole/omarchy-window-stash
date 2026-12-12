@@ -51,7 +51,8 @@ def main():
     options = ['-std=c++26', '-shared', '-fPIC', '-O2', '-Wall', '-Wextra',
                '-Wno-unused-parameter', '-fvisibility-inlines-hidden', *unloading,
                *flags, '-DSTASH_BRIDGE_VERSION=' + json.dumps(version)]
-    fingerprint = hashlib.sha256(source.read_bytes() + header.read_bytes()
+    access_header = ROOT/'native/window_access.hpp'
+    fingerprint = hashlib.sha256(source.read_bytes() + access_header.read_bytes() + header.read_bytes()
                                  + json.dumps([version, compiler, compiler_version, options]).encode()).hexdigest()
     output = (args.output.expanduser().absolute() if args.output else
               args.cache_dir.expanduser().absolute()/hypr_hash/(version+'-'+fingerprint)/'window-stash-preview.so')

@@ -2,19 +2,29 @@
 // Optional, session-local bridge for live captures of parked windows.
 #include <hyprland/src/plugins/PluginAPI.hpp>
 #include <hyprland/src/config/shared/actions/ConfigActions.hpp>
+#if __has_include(<hyprland/src/desktop/view/window/Window.hpp>)
+#define STASH_HYPRLAND_057 1
+#include <hyprland/src/desktop/view/window/Window.hpp>
+#include <hyprland/src/desktop/view/window/WindowMetadata.hpp>
+#include <hyprland/src/workspace/HLWorkspace.hpp>
+#include <hyprland/src/keybinds/Manager.hpp>
+#include <hyprland/src/ipc/s2/S2.hpp>
+#else
+#define STASH_HYPRLAND_057 0
 #include <hyprland/src/desktop/Workspace.hpp>
+#include <hyprland/src/desktop/view/Window.hpp>
+#include <hyprland/src/managers/KeybindManager.hpp>
+#include <hyprland/src/managers/EventManager.hpp>
+#endif
 #include <hyprland/src/desktop/state/WindowState.hpp>
 #include <hyprland/src/desktop/state/FocusState.hpp>
 #include <hyprland/src/desktop/state/GlobalWindowController.hpp>
 #include <hyprland/src/desktop/state/ViewState.hpp>
-#include <hyprland/src/desktop/view/Window.hpp>
 #include <hyprland/src/desktop/view/LayerSurface.hpp>
 #include <hyprland/src/desktop/view/WLSurface.hpp>
 #include <hyprland/src/desktop/view/Popup.hpp>
 #include <hyprland/src/event/EventBus.hpp>
 #include <hyprland/src/managers/SeatManager.hpp>
-#include <hyprland/src/managers/KeybindManager.hpp>
-#include <hyprland/src/managers/EventManager.hpp>
 #include <hyprland/src/managers/XWaylandManager.hpp>
 #include <hyprland/src/managers/fullscreen/FullscreenController.hpp>
 #include <hyprland/src/layout/LayoutManager.hpp>
@@ -50,6 +60,8 @@ extern "C" {
 #include <string>
 #include <unordered_map>
 #include <vector>
+
+#include "window_access.hpp"
 
 #ifndef STASH_BRIDGE_VERSION
 #define STASH_BRIDGE_VERSION "development"
@@ -247,7 +259,9 @@ bool endingInteraction = false;
 bool reloadPending = false;
 std::string modulePath;
 bool popupsSupported = false;
+#if !STASH_HYPRLAND_057
 CWindow* captureWindow = nullptr;
+#endif
 uint64_t popupFrames = 0;
 std::unordered_map<CWindow*, Clock::time_point> lastFeedback;
 bool keyboardSupported = false;
@@ -357,12 +371,12 @@ std::string stringField(lua_State* state, int table, const char* field) {
 }
 
 bool sameWindow(const Identity& identity, CWindow* window, bool parked) {
-    if (!window || !window->m_isMapped || reinterpret_cast<uintptr_t>(window) != identity.address
-        || window->getPID() != identity.pid || window->m_stableID != identity.stable)
+    if (!window || !BridgeView::mappedWindow(window) || reinterpret_cast<uintptr_t>(window) != identity.address
+        || BridgeView::pid(window) != identity.pid || BridgeView::stableId(window) != identity.stable)
         return false;
     if (!parked)
         return true;
-    return window->m_workspace && window->m_workspace->m_name == WORKSPACE
+    return window->m_workspace && BridgeView::workspaceAddress(window->m_workspace) == WORKSPACE
         && window->m_ruleApplicator->m_tagKeeper.isTagged(identity.tag, true);
 }
 
@@ -381,13 +395,13 @@ bool fullscreenTarget(const PHLWINDOW& window) {
 
 void trackFullscreenConfigure(const std::string& id, const PHLWINDOW& window) {
     const auto found = fullscreenTransitions.find(id);
-    if (found == fullscreenTransitions.end() || !window->m_xdgSurface)
+    if (found == fullscreenTransitions.end() || !BridgeView::xdgSurface(window))
         return;
     const auto identity = found->second.identity;
-    const auto serial = window->m_xdgSurface->scheduleConfigure();
+    const auto serial = BridgeView::xdgSurface(window)->scheduleConfigure();
     found->second.waitingAck = true;
     found->second.configureSerial = serial;
-    found->second.ackListener = window->m_xdgSurface->m_events.ack.listen([id, identity, serial](uint32_t acknowledged) {
+    found->second.ackListener = BridgeView::xdgSurface(window)->m_events.ack.listen([id, identity, serial](uint32_t acknowledged) {
         const auto current = fullscreenTransitions.find(id);
         if (current == fullscreenTransitions.end() || !current->second.waitingAck || current->second.configureSerial != serial
             || current->second.identity.stable != identity.stable || current->second.identity.address != identity.address
@@ -434,7 +448,7 @@ void synchronizeFullscreenResizes() {
             cancelFullscreenResize(window);
             continue;
         }
-        if (found->second.waitingAck || !window->m_xdgSurface || !window->m_xdgSurface->m_toplevel)
+        if (found->second.waitingAck || !BridgeView::xdgSurface(window) || !BridgeView::xdgSurface(window)->m_toplevel)
             continue;
         if (window->sizeAnimation()->goal() != windowSize) {
             cancelFullscreenResize(window);
@@ -450,7 +464,7 @@ void synchronizeFullscreenResizes() {
         // otherwise defers its renderer's exit indefinitely at identical bounds.
         // A single acknowledged client-only height step supplies that resize;
         // compositor geometry, source width and the miniature remain unchanged.
-        window->m_xdgSurface->m_toplevel->setSize(clientSize + Vector2D{0.0, nudge ? 1.0 : 0.0});
+        BridgeView::xdgSurface(window)->m_toplevel->setSize(clientSize + Vector2D{0.0, nudge ? 1.0 : 0.0});
         trackFullscreenConfigure(id, window);
     }
 }
@@ -494,17 +508,17 @@ void setClientFullscreen(const PHLWINDOW& window, Fullscreen::eFullscreenMode mo
     if (previous != mode)
         window->m_ruleApplicator->propertiesChanged(Desktop::Rule::RULE_PROP_FULLSCREENSTATE_CLIENT);
     window->sendWindowSize(true);
-    if (window->m_xdgSurface && window->m_xdgSurface->m_toplevel)
-        window->m_xdgSurface->m_toplevel->setMaximized(mode == Fullscreen::FSMODE_MAXIMIZED);
-    if (previous != mode && window->m_xdgSurface) {
+    if (BridgeView::xdgSurface(window) && BridgeView::xdgSurface(window)->m_toplevel)
+        BridgeView::xdgSurface(window)->m_toplevel->setMaximized(mode == Fullscreen::FSMODE_MAXIMIZED);
+    if (previous != mode && BridgeView::xdgSurface(window)) {
         const auto found = std::find_if(fullscreenTransitions.begin(), fullscreenTransitions.end(), [&](const auto& item) {
             return item.second.client == mode && sameWindow(item.second.identity, window.get(), true);
         });
         if (found != fullscreenTransitions.end()) {
             const auto id = found->first;
             if (previous == Fullscreen::FSMODE_FULLSCREEN && mode != Fullscreen::FSMODE_FULLSCREEN
-                && window->m_xdgSurface->m_toplevel) {
-                const auto size = window->m_xdgSurface->m_toplevel->m_pendingApply.size;
+                && BridgeView::xdgSurface(window)->m_toplevel) {
+                const auto size = BridgeView::xdgSurface(window)->m_toplevel->m_pendingApply.size;
                 if (size.x >= 1 && size.y >= 1 && size.y < 32768) {
                     found->second.resize = FullscreenResize::Exit;
                     found->second.clientSize = size;
@@ -655,7 +669,11 @@ bool consumePassiveMaximizeEcho(const PHLWINDOW& window) {
 
 void setFullscreenMode(Fullscreen::CFullscreenController* controller, PHLWINDOW window,
                        std::optional<Fullscreen::eFullscreenMode> internal,
-                       std::optional<Fullscreen::eFullscreenMode> client, std::optional<bool> layoutAware) {
+                       std::optional<Fullscreen::eFullscreenMode> client, std::optional<bool> layoutAware
+#if STASH_HYPRLAND_057
+                       , Fullscreen::eFullscreenMutationContext context
+#endif
+                       ) {
     if (reloadPending && window && std::any_of(fullscreenTransitions.begin(), fullscreenTransitions.end(), [&](const auto& item) {
         return sameWindow(item.second.identity, window.get(), true);
     }))
@@ -697,13 +715,13 @@ void setFullscreenMode(Fullscreen::CFullscreenController* controller, PHLWINDOW 
                 return;
         }
     }
-    if (window && !internal.has_value() && client == Fullscreen::FSMODE_MAXIMIZED && window->m_xdgSurface
-        && window->m_xdgSurface->m_toplevel && window->m_xdgSurface->m_toplevel->m_state.requestsMaximize == true
+    if (window && !internal.has_value() && client == Fullscreen::FSMODE_MAXIMIZED && BridgeView::xdgSurface(window)
+        && BridgeView::xdgSurface(window)->m_toplevel && BridgeView::xdgSurface(window)->m_toplevel->m_state.requestsMaximize == true
         && (!interaction || !interaction->constrainFullscreen || !sameWindow(interaction->identity, window.get(), true))
         && consumePassiveMaximizeEcho(window))
         return;
-    if (window && !internal.has_value() && client == Fullscreen::FSMODE_NONE && window->m_xdgSurface
-        && window->m_xdgSurface->m_toplevel && window->m_xdgSurface->m_toplevel->m_state.requestsMaximize == true
+    if (window && !internal.has_value() && client == Fullscreen::FSMODE_NONE && BridgeView::xdgSurface(window)
+        && BridgeView::xdgSurface(window)->m_toplevel && BridgeView::xdgSurface(window)->m_toplevel->m_state.requestsMaximize == true
         && controller->getFullscreenModes(window).client == Fullscreen::FSMODE_MAXIMIZED) {
         const auto found = std::find_if(fullscreenTransitions.begin(), fullscreenTransitions.end(), [&](const auto& item) {
             return item.second.client == Fullscreen::FSMODE_MAXIMIZED && !item.second.maximizeFollowupHandled
@@ -733,11 +751,14 @@ void setFullscreenMode(Fullscreen::CFullscreenController* controller, PHLWINDOW 
             return item.second.resize != FullscreenResize::None && sameWindow(item.second.identity, window.get(), true);
         }))
         return; // A passive cleanup request must not acquire real layout fullscreen.
-    using Original = void (*)(Fullscreen::CFullscreenController*, PHLWINDOW, std::optional<Fullscreen::eFullscreenMode>,
-                              std::optional<Fullscreen::eFullscreenMode>, std::optional<bool>);
     if (window)
         cancelFullscreenResize(window);
-    reinterpret_cast<Original>(fullscreenModeHook->m_original)(controller, window, internal, client, layoutAware);
+    auto original = reinterpret_cast<decltype(&setFullscreenMode)>(fullscreenModeHook->m_original);
+#if STASH_HYPRLAND_057
+    original(controller, window, internal, client, layoutAware, context);
+#else
+    original(controller, window, internal, client, layoutAware);
+#endif
 }
 
 Config::Actions::ActionResult fullscreenWindow(Fullscreen::eFullscreenMode mode, bool layoutAware, std::optional<PHLWINDOW> requested) {
@@ -755,7 +776,7 @@ Config::Actions::ActionResult fullscreenWindow(Fullscreen::eFullscreenMode mode,
 }
 
 void moveWindowToWorkspace(const Desktop::CGlobalWindowController* controller, PHLWINDOW window, PHLWORKSPACE workspace) {
-    if (window && workspace && workspace->m_name != WORKSPACE) {
+    if (window && workspace && BridgeView::workspaceAddress(workspace) != WORKSPACE) {
         cancelFullscreenResize(window);
         const auto found = std::find_if(fullscreenWindows.begin(), fullscreenWindows.end(), [&](const auto& item) {
             return sameWindow(item.second.identity, window.get(), false);
@@ -790,8 +811,8 @@ bool surfaceOwnedBy(const Identity& identity, const SP<CWLSurfaceResource>& surf
     root->breadthfirst([&](SP<CWLSurfaceResource> candidate, const Vector2D&, void*) {
         found = found || candidate == surface;
     }, nullptr);
-    if (!found && window->m_popupHead) {
-        window->m_popupHead->breadthfirst([&](SP<Desktop::View::CPopup> popup, void*) {
+    if (!found && BridgeView::popups(window)) {
+        BridgeView::popups(window)->breadthfirst([&](SP<Desktop::View::CPopup> popup, void*) {
             if (found || !popup || !popup->wlSurface() || !popup->wlSurface()->resource())
                 return;
             popup->wlSurface()->resource()->breadthfirst([&](SP<CWLSurfaceResource> candidate, const Vector2D&, void*) {
@@ -866,6 +887,28 @@ void keyboardSend(CSeatManager* seat, uint32_t time, uint32_t key, wl_keyboard_k
     reinterpret_cast<Original>(keyboardSendHook->m_original)(seat, time, key, state);
 }
 
+#if STASH_HYPRLAND_057
+using Keybinds::CKeybindManager;
+#endif
+
+bool hasExclusiveKeyboardLayer() {
+#if STASH_HYPRLAND_057
+    return !g_pInputManager->m_exclusiveKeyboardLSes.empty();
+#else
+    return !g_pInputManager->m_exclusiveLSes.empty();
+#endif
+}
+
+void postPreviewEvent(const std::string& name, const std::string& data) {
+#if STASH_HYPRLAND_057
+    const auto& socket = IPC::Socket2::sock();
+#else
+    const auto& socket = g_pEventManager;
+#endif
+    if (socket)
+        socket->postEvent({name, data});
+}
+
 bool keybindEvent(CKeybindManager* manager, std::any data, SP<IKeyboard> keyboard) {
     // A deferred physical release belongs to the same original application,
     // even if an exit already restored ordinary keyboard focus. This also keeps
@@ -878,7 +921,7 @@ bool keybindEvent(CKeybindManager* manager, std::any data, SP<IKeyboard> keyboar
     if (event && event->state == WL_KEYBOARD_KEY_STATE_PRESSED && interaction && validateInteraction()
         && interaction->exitSymbol != XKB_KEY_NoSymbol && keyboard && keyboard->m_xkbState) {
         const auto symbol = xkb_state_key_get_one_sym(keyboard->m_xkbState, event->keycode + 8);
-        const auto modifiers = g_pInputManager->getModsFromAllKBs() & 77U;
+        const auto modifiers = static_cast<uint32_t>(g_pInputManager->getModsFromAllKBs()) & 77U;
         if (xkb_keysym_to_lower(symbol) == xkb_keysym_to_lower(interaction->exitSymbol) && modifiers == interaction->exitModifiers) {
             // Consume only this session's explicit exit press. InputManager did
             // not record it, so its later release cannot leak to another app.
@@ -905,7 +948,7 @@ void acquireKeyboard() {
         endInteraction("pointer-constrained");
         return;
     }
-    if (g_pSessionLockManager->isSessionLocked() || !g_pInputManager->m_exclusiveLSes.empty())
+    if (g_pSessionLockManager->isSessionLocked() || hasExclusiveKeyboardLayer())
         return;
     const auto owner = interaction->owner;
     const auto root = window->wlSurface()->resource();
@@ -976,7 +1019,7 @@ void keyboardFocusChanged() {
     }
     if (surfaceOwnedBy(interaction->identity, focus))
         return;
-    if (!focus && root && !g_pSessionLockManager->isSessionLocked() && g_pInputManager->m_exclusiveLSes.empty()) {
+    if (!focus && root && !g_pSessionLockManager->isSessionLocked() && !hasExclusiveKeyboardLayer()) {
         changingKeyboardFocus = true;
         g_pSeatManager->setKeyboardFocus(root);
         Event::bus()->m_events.input.keyboard.focus.emit(root);
@@ -1077,7 +1120,7 @@ bool restoreReason(const std::string& reason) {
 }
 
 bool privateWindow(const PHLWINDOW& window) {
-    return window && window->m_isMapped && window->m_workspace && window->m_workspace->m_name == WORKSPACE;
+    return window && BridgeView::mappedWindow(window) && window->m_workspace && BridgeView::workspaceAddress(window->m_workspace) == WORKSPACE;
 }
 
 bool stashTagged(const PHLWINDOW& window) {
@@ -1090,8 +1133,8 @@ bool stashTagged(const PHLWINDOW& window) {
 Identity windowIdentity(const PHLWINDOW& window) {
     Identity identity;
     identity.address = reinterpret_cast<uintptr_t>(window.get());
-    identity.pid = window->getPID();
-    identity.stable = window->m_stableID;
+    identity.pid = BridgeView::pid(window);
+    identity.stable = BridgeView::stableId(window);
     identity.window = window;
     return identity;
 }
@@ -1099,11 +1142,11 @@ Identity windowIdentity(const PHLWINDOW& window) {
 bool descendantOf(const PHLWINDOW& window, const PHLWINDOW& parent) {
     if (!window || !parent || window == parent)
         return false;
-    auto current = window->parent();
+    auto current = BridgeView::parent(window);
     for (int depth = 0; current && depth < 32; ++depth) {
         if (current == parent)
             return true;
-        current = current->parent();
+        current = BridgeView::parent(current);
     }
     return false;
 }
@@ -1122,7 +1165,7 @@ bool pendingRelative(EndedInteraction& ended, const PHLWINDOW& candidate) {
         return true;
     if (stashTagged(candidate) || !descendantOf(candidate, source))
         return false;
-    if (!ended.initialWindows.contains(candidate->m_stableID) && ended.children.size() < 16
+    if (!ended.initialWindows.contains(BridgeView::stableId(candidate)) && ended.children.size() < 16
         && std::none_of(ended.children.begin(), ended.children.end(), [&](const auto& child) {
         return sameWindow(child, candidate.get(), false);
     }))
@@ -1137,8 +1180,8 @@ bool ownsPopupGrab(const PHLWINDOW& window) {
     if (grab->accepts(window->wlSurface()->resource()))
         return true;
     bool found = false;
-    if (window->m_popupHead) {
-        window->m_popupHead->breadthfirst([&](SP<Desktop::View::CPopup> popup, void*) {
+    if (BridgeView::popups(window)) {
+        BridgeView::popups(window)->breadthfirst([&](SP<Desktop::View::CPopup> popup, void*) {
             if (popup && popup->wlSurface() && popup->wlSurface()->resource() && grab->accepts(popup->wlSurface()->resource()))
                 found = true;
         }, nullptr);
@@ -1152,11 +1195,11 @@ void dismissPopups(const Identity& identity) {
         return;
     if (ownsPopupGrab(window))
         g_pSeatManager->setGrab(nullptr);
-    if (!window->m_popupHead)
+    if (!BridgeView::popups(window))
         return;
     std::vector<SP<CXDGPopupResource>> resources;
-    window->m_popupHead->breadthfirst([&](SP<Desktop::View::CPopup> popup, void*) {
-        if (!popup || !popup->m_mapped || !popup->wlSurface() || !popup->wlSurface()->resource())
+    BridgeView::popups(window)->breadthfirst([&](SP<Desktop::View::CPopup> popup, void*) {
+        if (!popup || !BridgeView::mappedPopup(popup) || !popup->wlSurface() || !popup->wlSurface()->resource())
             return;
         const auto role = dynamicPointerCast<CXDGSurfaceRole>(popup->wlSurface()->resource()->m_role);
         if (role && role->m_xdgSurface && role->m_xdgSurface->m_popup)
@@ -1167,13 +1210,13 @@ void dismissPopups(const Identity& identity) {
 }
 
 void restoreVisibleFocus(const PHLWINDOWREF& previousWindow, const WP<CWLSurfaceResource>& previousSurface) {
-    if (g_pSessionLockManager->isSessionLocked() || !g_pInputManager->m_exclusiveLSes.empty())
+    if (g_pSessionLockManager->isSessionLocked() || hasExclusiveKeyboardLayer())
         return;
     const auto window = previousWindow.lock();
     const auto surface = previousSurface.lock();
-    if (window && window->m_isMapped && window->m_workspace && window->m_workspace->isVisible())
+    if (window && BridgeView::mappedWindow(window) && window->m_workspace && BridgeView::visible(window->m_workspace))
         Desktop::focusState()->rawWindowFocus(window, Desktop::FOCUS_REASON_OTHER, surface);
-    else if (surface && surface->m_hlSurface && surface->m_hlSurface->view() && surface->m_hlSurface->view()->visible())
+    else if (surface && surface->m_hlSurface && surface->m_hlSurface->view() && BridgeView::canRestoreFocus(surface->m_hlSurface->view()))
         Desktop::focusState()->rawSurfaceFocus(surface);
     else
         Desktop::focusState()->rawWindowFocus(nullptr, Desktop::FOCUS_REASON_OTHER);
@@ -1186,7 +1229,7 @@ void requestRestore(const std::string& reason, const PHLWINDOW& child) {
     if (!source || !sameWindow(interaction->identity, source.get(), true))
         return;
     if (child && !stashTagged(child) && descendantOf(child, source)
-        && !interaction->initialWindows.contains(child->m_stableID) && interaction->pendingChildren.size() < 16)
+        && !interaction->initialWindows.contains(BridgeView::stableId(child)) && interaction->pendingChildren.size() < 16)
         interaction->pendingChildren.push_back(windowIdentity(child));
     endInteraction(reason);
 }
@@ -1236,8 +1279,7 @@ bool guardPassiveFullscreenActivation(const PHLWINDOW& candidate, bool explicitF
             found->second.restoreRequested = Clock::now();
         if (const auto found = fullscreenTransitions.find(identity.id); found != fullscreenTransitions.end())
             found->second.restoreRequested = Clock::now();
-        if (g_pEventManager)
-            g_pEventManager->postEvent({"window-stash-restore", identity.id});
+        postPreviewEvent("window-stash-restore", identity.id);
     }
     return true;
 }
@@ -1322,15 +1364,15 @@ void rawWindowFocus(Desktop::CFocusState* state, PHLWINDOW candidate, Desktop::e
     using Original = void (*)(Desktop::CFocusState*, PHLWINDOW, Desktop::eFocusReason, SP<CWLSurfaceResource>);
     if (reason == Desktop::FOCUS_REASON_FFM && consumeDragActivation(candidate, false))
         return;
-    if (interaction && !endingInteraction && candidate && candidate->m_isMapped && candidate->m_workspace
-        && !candidate->m_workspace->m_isSpecialWorkspace && reason == Desktop::FOCUS_REASON_NEW_WINDOW
-        && !interaction->initialWindows.contains(candidate->m_stableID) && !stashTagged(candidate)) {
+    if (interaction && !endingInteraction && candidate && BridgeView::mappedWindow(candidate) && candidate->m_workspace
+        && !BridgeView::special(candidate->m_workspace) && reason == Desktop::FOCUS_REASON_NEW_WINDOW
+        && !interaction->initialWindows.contains(BridgeView::stableId(candidate)) && !stashTagged(candidate)) {
         const auto identity = windowIdentity(candidate);
         // A new public window already has a legitimate destination. End the
         // old route without restoring its source or stealing the incoming
         // focus. Existing mapped siblings continue to follow normal policy.
         endInteraction("new-window", false);
-        if (!sameWindow(identity, candidate.get(), false) || !candidate->m_workspace || candidate->m_workspace->m_isSpecialWorkspace)
+        if (!sameWindow(identity, candidate.get(), false) || !candidate->m_workspace || BridgeView::special(candidate->m_workspace))
             return;
     }
     if (privateWindow(candidate)) {
@@ -1362,10 +1404,10 @@ void rawWindowFocus(Desktop::CFocusState* state, PHLWINDOW candidate, Desktop::e
                     return;
                 }
                 if (reason == Desktop::FOCUS_REASON_NEW_WINDOW && !stashTagged(candidate)
-                    && !interaction->initialWindows.contains(candidate->m_stableID)) {
+                    && !interaction->initialWindows.contains(BridgeView::stableId(candidate))) {
                     const auto monitor = interaction->monitor.lock();
                     const auto destination = monitor ? monitor->m_activeWorkspace : nullptr;
-                    if (destination && !destination->m_isSpecialWorkspace && destination->isVisible()) {
+                    if (destination && !BridgeView::special(destination) && BridgeView::visible(destination)) {
                         Desktop::globalWindowController()->moveWindowToWorkspace(candidate, destination);
                         endInteraction("new-window");
                     } else
@@ -1400,7 +1442,7 @@ void rawWindowFocus(Desktop::CFocusState* state, PHLWINDOW candidate, Desktop::e
 }
 
 void warpCursor(CWindow* window, bool force) {
-    if (window && window->m_workspace && window->m_workspace->m_name == WORKSPACE) {
+    if (window && window->m_workspace && BridgeView::workspaceAddress(window->m_workspace) == WORKSPACE) {
         if (interaction) {
             const auto source = interaction->identity.window.lock();
             if (source && sameWindow(interaction->identity, source.get(), true)
@@ -1447,7 +1489,7 @@ bool validateInteraction() {
         reason = "keyboard-unavailable";
     else if (g_pSessionLockManager->isSessionLocked())
         reason = "locked";
-    else if (!g_pInputManager->m_exclusiveLSes.empty())
+    else if (hasExclusiveKeyboardLayer())
         reason = "exclusive-overlay";
     else if (!monitor || !State::monitorState()->contains(monitor) || !monitor->m_dpmsStatus)
         reason = "display-unavailable";
@@ -1480,12 +1522,12 @@ bool contentHit(const Vector2D& global) {
 bool grabbedPopupOutside(const PHLWINDOW& window) {
     // Hover tooltips do not change window placement. Only an application's
     // grabbed menu/popover needs the full-window fallback when it is clipped.
-    if (!window || !window->m_popupHead || !ownsPopupGrab(window))
+    if (!window || !BridgeView::popups(window) || !ownsPopupGrab(window))
         return false;
     const CBox source{window->position(Desktop::View::IGeometric::GEOMETRIC_CURRENT), window->size(Desktop::View::IGeometric::GEOMETRIC_CURRENT)};
     bool outside = false;
-    window->m_popupHead->breadthfirst([&](SP<Desktop::View::CPopup> popup, void*) {
-        if (!popup || !popup->m_mapped || !popup->wlSurface() || !popup->wlSurface()->resource())
+    BridgeView::popups(window)->breadthfirst([&](SP<Desktop::View::CPopup> popup, void*) {
+        if (!popup || !BridgeView::mappedPopup(popup) || !popup->wlSurface() || !popup->wlSurface()->resource())
             return;
         const auto resource = popup->wlSurface()->resource();
         const auto role = dynamicPointerCast<CXDGSurfaceRole>(resource->m_role);
@@ -1518,19 +1560,19 @@ InputPoint inputPoint(const Vector2D& global) {
     Vector2D point = {(global.x - interaction->rect.x) * size.x / interaction->rect.w,
                       (global.y - interaction->rect.y) * size.y / interaction->rect.h};
     Vector2D rootPoint = point;
-    if (window->m_xdgSurface)
-        rootPoint += window->m_xdgSurface->m_current.geometry.pos();
-    else if (window->m_isX11)
-        rootPoint *= window->m_X11SurfaceScaledBy;
+    if (BridgeView::xdgSurface(window))
+        rootPoint += BridgeView::xdgSurface(window)->m_current.geometry.pos();
+    else if (BridgeView::x11(window))
+        rootPoint *= BridgeView::x11Scale(window);
     // The implicit grab keeps its exact surface until every button is released,
     // including when a text selection or slider leaves the miniature's bounds.
     if (!interaction->buttons.empty()) {
         const auto grabbed = interaction->grab.lock();
         return {grabbed, rootPoint - interaction->grabOffset, rootPoint};
     }
-    if (window->m_popupHead) {
+    if (BridgeView::popups(window)) {
         const auto sourceGlobal = window->position(Desktop::View::IGeometric::GEOMETRIC_CURRENT) + point;
-        if (const auto popup = window->m_popupHead->at(sourceGlobal, true)) {
+        if (const auto popup = BridgeView::popups(window)->at(sourceGlobal, true)) {
             if (const auto surface = popup->resource()) {
                 const auto found = surface->at(sourceGlobal - popup->coordsGlobal(), true);
                 if (found.first)
@@ -1572,8 +1614,7 @@ bool validDragIdentity(const Identity& identity) {
 void emitDragTarget(const std::string& phase, const std::string& id = "") {
     if (++dragTargetRevision == 0)
         ++dragTargetRevision;
-    if (g_pEventManager)
-        g_pEventManager->postEvent({"window-stash-drag-target", std::to_string(dragTargetRevision) + "," + phase + "," + id});
+    postPreviewEvent("window-stash-drag-target", std::to_string(dragTargetRevision) + "," + phase + "," + id);
 }
 
 void setDragDestination(std::optional<DragDestination> destination) {
@@ -1610,7 +1651,7 @@ void cancelSourceDrag(const std::string& id) {
 bool dragTargetAvailable(const DragTarget& target) {
     const auto monitor = target.monitor.lock();
     const auto window = target.identity ? target.identity->window.lock() : nullptr;
-    return target.eligible && target.identity && window && !window->m_isX11 && validDragIdentity(*target.identity)
+    return target.eligible && target.identity && window && !BridgeView::x11(window) && validDragIdentity(*target.identity)
         && monitor && State::monitorState()->contains(monitor) && monitor->m_dpmsStatus
         && sourceGeometryDetails(*target.identity).ready;
 }
@@ -1650,7 +1691,7 @@ struct DragHit {
 
 DragHit dragHitAt(const Vector2D& global) {
     if (!dragDropSupported || reloadPending || cancellingDrag || g_pSessionLockManager->isSessionLocked()
-        || !g_pInputManager->m_exclusiveLSes.empty())
+        || hasExclusiveKeyboardLayer())
         return {};
     const DragTarget* front = nullptr;
     std::string frontOwner;
@@ -1683,10 +1724,10 @@ DragHit dragHitAt(const Vector2D& global) {
         return {};
     Vector2D point{(global.x - front->rect.x) * size.x / front->rect.w,
                    (global.y - front->rect.y) * size.y / front->rect.h};
-    if (window->m_xdgSurface)
-        point += window->m_xdgSurface->m_current.geometry.pos();
-    else if (window->m_isX11)
-        point *= window->m_X11SurfaceScaledBy;
+    if (BridgeView::xdgSurface(window))
+        point += BridgeView::xdgSurface(window)->m_current.geometry.pos();
+    else if (BridgeView::x11(window))
+        point *= BridgeView::x11Scale(window);
     const auto found = root->at(point, true);
     if (!found.first)
         return {};
@@ -1836,19 +1877,25 @@ void dragStart(CWLDataDeviceProtocol* protocol, WP<CWLDataSourceResource> source
 
 bool superClickBlocked(bool continuing = false) {
     return endingInteraction || reloadPending || g_pSessionLockManager->isSessionLocked()
-        || !g_pInputManager->m_exclusiveLSes.empty() || g_pInputManager->isConstrained()
+        || hasExclusiveKeyboardLayer() || g_pInputManager->isConstrained()
         || g_layoutManager->dragController()->target()
         || !releasedButtons.empty() || !managementButtons.empty()
         || (interaction && (!interaction->buttons.empty() || (!continuing && contentHit(g_pInputManager->getMouseCoordsInternal()))))
+#if STASH_HYPRLAND_057
+        || std::ranges::any_of(Keybinds::mgr()->inputState().pressed(), [](const auto& input) {
+            return input.key.event && input.key.event->starts_with("mouse:");
+        })
+#else
         || std::any_of(g_pKeybindManager->m_pressedKeys.begin(), g_pKeybindManager->m_pressedKeys.end(),
             [](const auto& key) { return key.keyName.starts_with("mouse:"); })
+#endif
         || (g_pSeatManager->m_seatGrab && g_pSeatManager->m_seatGrab->m_pointer);
 }
 
 bool superClickSurfaceValid(const SP<CWLSurfaceResource>& surface) {
     const auto owner = Desktop::View::CWLSurface::fromResource(surface);
     const auto layer = owner ? Desktop::View::CLayerSurface::fromView(owner->view()) : nullptr;
-    return surface && surface->m_mapped && layer && layer->m_mapped && layer->aliveAndVisible()
+    return surface && surface->m_mapped && layer && BridgeView::activeLayer(layer)
         && layer->m_namespace == "omarchy-window-stash-interactive-previews"
         && layer->wlSurface() && layer->wlSurface()->resource() == surface;
 }
@@ -1895,10 +1942,8 @@ SP<CWLSurfaceResource> superResizeSurface() {
 }
 
 void emitSuperClick(const SuperClickGesture& gesture, const std::string& phase, const Vector2D& position) {
-    if (g_pEventManager)
-        g_pEventManager->postEvent({gesture.button == 273 ? "window-stash-super-resize" : "window-stash-super-click",
-            std::to_string(gesture.serial) + "," + phase + ","
-            + std::to_string(position.x) + "," + std::to_string(position.y)});
+    postPreviewEvent(gesture.button == 273 ? "window-stash-super-resize" : "window-stash-super-click",
+        std::to_string(gesture.serial) + "," + phase + "," + std::to_string(position.x) + "," + std::to_string(position.y));
 }
 
 void clearResizeCursor() {
@@ -1995,7 +2040,7 @@ bool superClickButton(const IPointer::SButtonEvent& event, Event::SCallbackInfo&
     // Ignore Caps/NumLock; another actual modifier makes this an ordinary
     // desktop gesture. Query the compositor, since non-focusing layer surfaces
     // do not receive reliable keyboard-modifier updates through Qt.
-    if ((g_pInputManager->getModsFromAllKBs() & 77U) != 64U)
+    if ((static_cast<uint32_t>(g_pInputManager->getModsFromAllKBs()) & 77U) != 64U)
         return false;
     const auto surface = event.button == 273 ? superResizeSurface() : superClickSurface();
     if (!surface)
@@ -2196,7 +2241,7 @@ void naturalSuspension(const Identity& identity) {
     // A weak handle plus PID and stable ID prevents address reuse from ever
     // changing a replacement window, including during release or unload.
     if (window && sameWindow(identity, window.get(), false))
-        window->setSuspended(window->isHidden() || !window->m_workspace || !window->m_workspace->isVisible());
+        window->setSuspended(window->isHidden() || !window->m_workspace || !BridgeView::visible(window->m_workspace));
 }
 
 void synchronize() {
@@ -2298,9 +2343,9 @@ void frame() {
         // XDG popups are independent surface trees, not wl_subsurfaces of the
         // source. They need their own feedback while an interactive capture is
         // rendering them, even though their real workspace stays hidden.
-        if (interaction && interaction->identity.id == identity.id && window->m_popupHead) {
-            window->m_popupHead->breadthfirst([&window, &monitor](SP<Desktop::View::CPopup> popup, void*) {
-                if (!popup || !popup->m_mapped || !popup->wlSurface() || !popup->wlSurface()->resource())
+        if (interaction && interaction->identity.id == identity.id && BridgeView::popups(window)) {
+            BridgeView::popups(window)->breadthfirst([&window, &monitor](SP<Desktop::View::CPopup> popup, void*) {
+                if (!popup || !BridgeView::mappedPopup(popup) || !popup->wlSurface() || !popup->wlSurface()->resource())
                     return;
                 popup->wlSurface()->resource()->breadthfirst([&window, &monitor](SP<CWLSurfaceResource> surface, const Vector2D&, void*) {
                     if (!leased(window.get()))
@@ -2384,12 +2429,12 @@ SourceGeometry sourceGeometryDetails(const Identity& identity) {
         result.reason = "window-unavailable";
         return result;
     }
-    result.xwayland = window->m_isX11;
+    result.xwayland = BridgeView::x11(window);
     if (reloadPending)
         result.reason = "support-reloading";
     else if (window->m_ruleApplicator->noScreenShare().valueOrDefault())
         result.reason = "capture-unavailable";
-    else if (!window->m_isFloating)
+    else if (!BridgeView::floating(window))
         result.reason = "source-not-floating";
     else if (Fullscreen::controller()->getFullscreenModes(window).internal != Fullscreen::FSMODE_NONE)
         result.reason = "source-fullscreen";
@@ -2414,12 +2459,12 @@ SourceGeometry sourceGeometryDetails(const Identity& identity) {
     };
     const auto goal = window->size(Desktop::View::IGeometric::GEOMETRIC_GOAL);
     result.surface = root->m_current.size;
-    result.configured = window->getReportedSize();
+    result.configured = BridgeView::reportedSize(window);
     if (result.xwayland) {
         // XWayland has no XDG configure acknowledgements. Its committed buffer
         // geometry must independently agree with the requested logical size;
         // m_reportedSize alone is updated even by an old-size surface commit.
-        const auto scale = window->m_X11SurfaceScaledBy;
+        const auto scale = BridgeView::x11Scale(window);
         if (!std::isfinite(scale) || scale <= 0) {
             result.reason = "invalid-source-scale";
             return result;
@@ -2427,11 +2472,11 @@ SourceGeometry sourceGeometryDetails(const Identity& identity) {
         result.surface /= scale;
         result.configured /= scale;
         result.size = result.surface;
-    } else if (window->m_xdgSurface) {
+    } else if (BridgeView::xdgSurface(window)) {
         // onAck updates pending surface state. getReportedSize() reads the
         // acknowledged size only after that state has passed commit/fence
         // processing, alongside XDG's committed window geometry.
-        const auto geometry = window->m_xdgSurface->m_current.geometry;
+        const auto geometry = BridgeView::xdgSurface(window)->m_current.geometry;
         result.size = geometry.size() == Vector2D{} ? result.surface : geometry.size();
         if (validSize(result.size) && geometry.size() != Vector2D{}) {
             const auto bounds = root->extends();
@@ -2829,8 +2874,8 @@ int interactionUpdate(lua_State* state) {
             interaction->previousSurface = g_pSeatManager->m_state.keyboardFocus;
             interaction->keyboardSurface = identity.window->wlSurface()->resource();
             for (const auto& window : Desktop::windowState()->windows())
-                if (window->m_isMapped)
-                    interaction->initialWindows.insert(window->m_stableID);
+                if (BridgeView::mappedWindow(window))
+                    interaction->initialWindows.insert(BridgeView::stableId(window));
         }
         interaction->owner = owner;
         interaction->identity = std::move(identity);
@@ -2937,7 +2982,7 @@ int interactionHandoff(lua_State* state) {
         if (!source || !sameWindow(ended->source, source.get(), false))
             throw std::invalid_argument("The original handoff window is no longer available");
         const auto destination = source->m_workspace;
-        if (!destination || destination->m_isSpecialWorkspace || !destination->isVisible())
+        if (!destination || BridgeView::special(destination) || !BridgeView::visible(destination))
             throw std::invalid_argument("Restore the original window before completing its handoff");
         const auto sourceIdentity = ended->source;
         const auto children = ended->children;
@@ -2970,7 +3015,7 @@ int interactionHandoff(lua_State* state) {
             ended->handedOff = true;
         }
         if (desktopFullscreen && sameWindow(sourceIdentity, source.get(), false)
-            && source->m_workspace && !source->m_workspace->m_isSpecialWorkspace && source->m_workspace->isVisible()
+            && source->m_workspace && !BridgeView::special(source->m_workspace) && BridgeView::visible(source->m_workspace)
             && desktopFullscreen->client.value_or(desktopFullscreen->internal.value_or(Fullscreen::FSMODE_NONE)) != Fullscreen::FSMODE_NONE)
             Fullscreen::controller()->setFullscreenMode(source, desktopFullscreen->internal, desktopFullscreen->client, desktopFullscreen->layoutAware);
         if (focused)
@@ -3198,8 +3243,22 @@ CFunctionHook* optionalHook(const std::string& name, const std::string& demangle
     return hook;
 }
 
+#if STASH_HYPRLAND_057
+void renderWindow(Render::IHyprRenderer* renderer, Render::CRenderContext& context, PHLWINDOW window, PHLMONITOR monitor,
+                  const Render::SWindowRenderPresentation& presentation, const Time::steady_tp& time, bool decorate,
+                  Render::eRenderPassMode mode, bool ignorePosition, bool standalone) {
+    // Workspace-scene selection includes mapped, non-inert popups even when
+    // their window is hidden. Scope that choice to the interactive capture.
+    auto capture = presentation;
+    if (standalone && popupsSupported && interaction && sameWindow(interaction->identity, window.get(), true))
+        capture.workspaceScene = true;
+    using Original = decltype(&renderWindow);
+    reinterpret_cast<Original>(renderWindowHook->m_original)(renderer, context, window, monitor, capture, time,
+                                                              decorate, mode, ignorePosition, standalone);
+}
+#else
 bool popupVisible(const Desktop::View::CPopup* popup) {
-    if (captureWindow && popupsSupported && leased(captureWindow) && popup->m_mapped && popup->getMonitor()
+    if (captureWindow && popupsSupported && leased(captureWindow) && BridgeView::mappedPopup(popup) && popup->getMonitor()
         && popup->getT1Owner() == captureWindow->wlSurface())
         return true;
     using Original = bool (*)(const Desktop::View::CPopup*);
@@ -3217,6 +3276,8 @@ void renderWindow(Render::IHyprRenderer* renderer, PHLWINDOW window, PHLMONITOR 
     using Original = void (*)(Render::IHyprRenderer*, PHLWINDOW, PHLMONITOR, const Time::steady_tp&, bool, Render::eRenderPassMode, bool, bool);
     reinterpret_cast<Original>(renderWindowHook->m_original)(renderer, window, monitor, time, decorate, mode, ignorePosition, standalone);
 }
+
+#endif
 
 void setupDragDrop() {
     try {
@@ -3238,7 +3299,9 @@ void setupDragDrop() {
 
 void setupPopups() {
     try {
+#if !STASH_HYPRLAND_057
         popupVisibleHook = optionalHook("visible", "Desktop::View::CPopup::visible() const", reinterpret_cast<const void*>(&popupVisible));
+#endif
         renderWindowHook = optionalHook("renderWindow", "Render::IHyprRenderer::renderWindow(", reinterpret_cast<const void*>(&renderWindow));
         popupsSupported = true;
     } catch (const std::exception&) {
@@ -3324,7 +3387,12 @@ void setupHandoff() {
 void setupKeyboard() {
     try {
         // The active-session exit chord is useful in mouse-only mode too.
-        keybindHook = optionalHook("onKeyEvent", "CKeybindManager::onKeyEvent(", reinterpret_cast<const void*>(&keybindEvent));
+#if STASH_HYPRLAND_057
+        constexpr auto keybindFunction = "Keybinds::CKeybindManager::onKeyEvent(";
+#else
+        constexpr auto keybindFunction = "CKeybindManager::onKeyEvent(";
+#endif
+        keybindHook = optionalHook("onKeyEvent", keybindFunction, reinterpret_cast<const void*>(&keybindEvent));
     } catch (const std::exception& error) {
         keyboardError = error.what();
         return;

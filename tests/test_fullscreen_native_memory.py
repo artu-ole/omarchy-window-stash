@@ -28,7 +28,7 @@ def production_function(result, name):
         elif source[cursor] == '}':
             level -= 1
         cursor += 1
-    return source[match.start():cursor]
+    return '\n#include "'+str(ROOT/'native/window_access.hpp')+'"\n'+source[match.start():cursor]
 
 
 # Only the compositor boundary is replaced. The actual production cleanup

@@ -322,6 +322,7 @@ class SuperClickNativeTests(unittest.TestCase):
         structure = re.search(r'^struct SuperClickGesture \{.*?^\};', source, re.M | re.S)[0]
         state = '\nstd::optional<SuperClickGesture> superClickGesture;\nuint32_t superClickSerial = 0;\nuint32_t resizeCursorSerial = 0;\nstd::string resizeCursorShape;\n'
         functions = ''.join(production_function(result, name)+'\n' for result, name in (
+            ('void', 'postPreviewEvent'), ('bool', 'hasExclusiveKeyboardLayer'),
             ('bool', 'pointerReleasePending'), ('bool', 'superClickBlocked'), ('bool', 'superClickSurfaceValid'),
             ('SP<CWLSurfaceResource>', 'superClickSurface'), ('SP<CWLSurfaceResource>', 'superResizeSurface'), ('void', 'emitSuperClick'),
             ('void', 'clearResizeCursor'), ('bool', 'setResizeCursor'),
@@ -349,6 +350,7 @@ class SuperClickNativeTests(unittest.TestCase):
         prelude = prelude.replace('struct Interaction {', 'struct Window {void* layoutTarget() {return this;}};\nstruct Identity {std::string id="source";WP<Window> window;};\nstruct Interaction {Identity identity;WP<CWLSurfaceResource> grab;Vector2D lastLocal;')
         prelude = prelude.replace('void endInteraction(const std::string&) {interaction.reset();}', 'void endInteraction(const std::string&,bool refocus=true);\nbool changingKeyboardFocus=false;int keyboardRestores=0,dragCancels=0;\nstd::function<void()> onCancelSourceDrag;\nvoid cancelSourceDrag(const std::string& id) {assert(id=="source");assert(endingInteraction && changingKeyboardFocus);++dragCancels;if(onCancelSourceDrag) onCancelSourceDrag();}\nvoid dismissPopups(const Identity&) {}\nvoid clearConstrainedFullscreen(const std::string&) {}\nvoid rememberEnd(const std::string&,const std::string&,const std::string&,Interaction*) {}\nvoid restoreKeyboard(Interaction&,bool) {++keyboardRestores;}')
         functions = ''.join(production_function(result, name)+'\n' for result, name in (
+            ('void', 'postPreviewEvent'), ('bool', 'hasExclusiveKeyboardLayer'),
             ('bool', 'pointerReleasePending'), ('bool', 'superClickBlocked'), ('bool', 'superClickSurfaceValid'),
             ('SP<CWLSurfaceResource>', 'superClickSurface'), ('SP<CWLSurfaceResource>', 'superResizeSurface'), ('void', 'emitSuperClick'),
             ('void', 'clearResizeCursor'), ('bool', 'setResizeCursor'),
@@ -425,6 +427,7 @@ int main() {
         structure=re.search(r'^struct SuperClickGesture \{.*?^\};',source,re.M|re.S)[0]
         state='\nstd::optional<SuperClickGesture> superClickGesture;\nuint32_t superClickSerial=0,resizeCursorSerial=0;\nstd::string resizeCursorShape;\n'
         functions='\n'.join(production_function(result,name) for result,name in (
+            ('void','postPreviewEvent'),('bool','hasExclusiveKeyboardLayer'),
             ('bool','superClickBlocked'),('bool','superClickSurfaceValid'),
             ('SP<CWLSurfaceResource>','superClickSurface'),('SP<CWLSurfaceResource>','superResizeSurface'),
             ('void','emitSuperClick'),('void','clearResizeCursor'),('bool','setResizeCursor'),

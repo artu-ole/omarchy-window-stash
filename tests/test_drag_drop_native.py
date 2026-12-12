@@ -229,7 +229,7 @@ std::optional<DragDestination> dragDestination;
 std::optional<Identity> dragSource;
 std::optional<DragFeedback> dragFeedback;
 '''
-        names=(('bool','sameWindow'),('bool','protocolDragActive'),('bool','validDragIdentity'),
+        names=(('void','postPreviewEvent'),('bool','hasExclusiveKeyboardLayer'),('bool','sameWindow'),('bool','protocolDragActive'),('bool','validDragIdentity'),
                ('void','emitDragTarget'),('void','setDragDestination'),('void','cancelPreviewDrag'),
                ('void','cancelSourceDrag'),('bool','dragTargetAvailable'),('bool','dragTargetPhysicallyVisible'),('bool','dragDestinationRegistered'),
                ('DragHit','dragHitAt'),('bool','consumeDragActivation'),('void','synchronizeDrag'),

@@ -26,6 +26,8 @@ class PreviewBridgeBuildTests(unittest.TestCase):
         (self.root/'native').mkdir()
         self.source = self.root/'native/preview.cpp'
         self.source.write_text('// fake bridge source\n')
+        self.access = self.root/'native/window_access.hpp'
+        self.access.write_text('// fake accessors\n')
         self.version = self.root/'native/version.txt'
         self.version.write_text('1.0.0\n')
         (self.root/'manifest.json').write_text(json.dumps(dict(version='9.0.0')))
@@ -214,6 +216,7 @@ class PreviewBridgeBuildTests(unittest.TestCase):
     def test_changed_source_headers_version_or_flags_invalidates_cache(self):
         self.build()
         changes = [lambda: self.source.write_text('// changed bridge\n'),
+                   lambda: self.access.write_text('// changed accessors\n'),
                    lambda: self.header.write_text(self.header.read_text()+'// changed headers\n'),
                    lambda: self.version.write_text('1.0.1\n'),
                    lambda: setattr(self, 'flags', self.flags+' -DCHANGED_OPTION=1')]
