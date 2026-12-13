@@ -842,7 +842,7 @@ Item {
       id:restoreButton
       objectName:"floating-preview-restore"
       x:interactionBar.showsInteract ? 2+interactionBar.buttonSize : 2;y:2;size:interactionBar.buttonSize
-      iconText:"↗";tooltipText:"Restore window"
+      iconText:"󰁜";tooltipText:"Restore window"
       foreground:card.popupColors.text;animations:card.animations;animationSpeed:card.animationSpeed
       onClicked:card.restoreCard()
     }
@@ -851,7 +851,7 @@ Item {
       objectName:"floating-preview-manage"
       property bool activeAtPress:false
       x:restoreButton.x+interactionBar.buttonSize;y:2;size:interactionBar.buttonSize
-      iconText:card.interactionBusy || card.resizeResumePending ? "✥" : "≡"
+      iconText:card.interactionBusy || card.resizeResumePending ? "󰆾" : "󰍜"
       tooltipText:card.interactionBusy || card.resizeResumePending ? "Stop interacting to move" : "Window actions"
       foreground:card.popupColors.text;animations:card.animations;animationSpeed:card.animationSpeed
       onPressed: {card.raiseRequested();activeAtPress=card.interactionBusy || card.resizeResumePending}
