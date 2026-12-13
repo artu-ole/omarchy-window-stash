@@ -47,11 +47,14 @@ for (const [saved,wire] of [[undefined,'monitor'],['monitor','monitor'],['uncapp
 assert.equal(plain(model.request(8,'window','DP-2','card',image,[],{...settings,floatingPreviewFullscreen:'desktop'})).fullscreen,'desktop');
 assert.equal(plain(model.request(8,'window','DP-2','card',image,[],{...settings,floatingPreviewFullscreen:'invalid'})).fullscreen,'preview');
 assert.equal(plain(model.request(9,'window','DP-2','card',image,Array(25).fill(image),settings)).excludeRects.length,16);
-for(const imageRect of [{x:200,y:200,width:280,height:180},{x:0,y:0,width:280,height:180},
-  {x:0,y:600,width:280,height:200},{x:0,y:26,width:280,height:774}]) {
+for(const imageRect of [{x:200.5,y:54,width:280,height:180},{x:0,y:0,width:280,height:180},
+  {x:0,y:600,width:280,height:200},{x:0,y:26,width:280,height:774},{x:1000,y:26,width:280,height:774}]) {
   const bounds={x:0,y:26,width:1280,height:774};
   const controls=plain(model.controlsPlacement(imageRect,bounds,76,28));
   assert(controls && !model.intersection(imageRect,controls));
+  assert(controls.y+controls.height===imageRect.y || controls.y===imageRect.y+imageRect.height ||
+    controls.x+controls.width===imageRect.x || controls.x===imageRect.x+imageRect.width,
+    'Toolbar must share an edge with the preview');
   assert(controls.x>=bounds.x && controls.y>=bounds.y && controls.x+controls.width<=bounds.x+bounds.width && controls.y+controls.height<=bounds.y+bounds.height);
 }
 assert.equal(model.controlsPlacement({x:0,y:26,width:1280,height:774},{x:0,y:26,width:1280,height:774},76,28),null);

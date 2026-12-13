@@ -730,7 +730,7 @@ Item {
       if(hoverTarget) controlGrace.stop()
       else if(card.alwaysInteraction) controlGrace.restart()
     }
-    Timer {id:controlGrace;interval:180}
+    Timer {id:controlGrace;interval:350}
     HoverHandler {id:controlHover}
     // mapToItem() doesn't track movement. Recompute the detached toolbar's
     // position on the same geometry changes as the preview's input region.

@@ -18,11 +18,12 @@ function controlsPlacement(image,area,width,height) {
   if(!validRect(image) || !validRect(area) || width<=0 || height<=0) return null
   function clamp(value,low,high) {return Math.max(low,Math.min(high,value))}
   var x=clamp(image.x+image.width-width,area.x,area.x+area.width-width)
-  var y=clamp(image.y,area.y,area.y+area.height-height),gap=5
-  var candidates=[{x:x,y:image.y-height-gap,width:width,height:height},
-    {x:x,y:image.y+image.height+gap,width:width,height:height},
-    {x:image.x-width-gap,y:y,width:width,height:height},
-    {x:image.x+image.width+gap,y:y,width:width,height:height}]
+  var y=clamp(image.y,area.y,area.y+area.height-height)
+  // Share an edge so the pointer can cross directly into the toolbar.
+  var candidates=[{x:x,y:image.y-height,width:width,height:height},
+    {x:x,y:image.y+image.height,width:width,height:height},
+    {x:image.x-width,y:y,width:width,height:height},
+    {x:image.x+image.width,y:y,width:width,height:height}]
   for(var index=0;index<candidates.length;index++) {
     var rect=candidates[index]
     if(rect.x>=area.x && rect.y>=area.y && rect.x+width<=area.x+area.width && rect.y+height<=area.y+area.height

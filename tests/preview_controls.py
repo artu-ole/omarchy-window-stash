@@ -2,6 +2,7 @@
 """Mouse-only controls, remembered zoom and actual click-through in a disposable desktop."""
 from pathlib import Path
 import tempfile
+import time
 
 from desktop_test import desktop_test
 from floating_preview_aspect import require_isolated, shaped, spawn
@@ -22,7 +23,7 @@ def main():
                                floatingPreviewTitles='hidden', floatingPreviewFrame='hidden',
                                floatingPreviewInteraction='always', floatingPreviewKeyboard='click',
                                floatingPreviewKeyboardFocus='hover', floatingPreviewFocusBadge='on',
-                               floatingPreviewControls='always', floatingPreviewInteractionResize='off',
+                               floatingPreviewControls='hover', floatingPreviewInteractionResize='off',
                                floatingPreviewUpdate='live', livePreviewCompatibility='enhanced').items():
             configure(key, value)
         beneath = Path(directory)/'beneath.log'
@@ -51,6 +52,25 @@ def main():
                 wait(lambda: any(a['id'] == name and a['enabled'] for a in session.menu()['actions']), 'Missing '+name)
                 session.click(session.action(name)['rect'])
             wait(lambda: not session.menu()['opened'], 'Menu action did not finish')
+
+        # Cross the old gap slowly, then briefly miss the toolbar to its left.
+        preview = current()
+        session.move(preview['x']+preview['width']-14, preview['y']+20)
+        wait(lambda: current()['interaction']['controlsVisible'], 'Hover did not reveal the toolbar')
+        bar = current()['interaction']['controlsRect']
+        session.move(bar['x']+bar['width']-14, preview['y']-3)
+        time.sleep(.45)
+        assert current()['interaction']['controlsVisible'], 'Toolbar disappeared at the preview edge'
+        session.move(bar['x']-6, bar['y']+12)
+        time.sleep(.24)
+        assert current()['interaction']['controlsVisible'], 'A brief miss hid the toolbar'
+        toolbar()
+        time.sleep(.45)
+        assert current()['interaction']['controlsVisible'], 'Returning to the toolbar did not cancel hiding'
+        session.move(bar['x']-6, bar['y']+12)
+        wait(lambda: not current()['interaction']['controlsVisible'], 'Toolbar stayed visible after leaving')
+        print('PASS slow toolbar crossing, brief miss, re-entry and dismissal', flush=True)
+        configure('floatingPreviewControls', 'always')
 
         before = current()
         x, y = toolbar()
